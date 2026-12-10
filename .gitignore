@@ -1,0 +1,27 @@
+# Python & virtualenvs
+.venv/
+.venv_win7/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+
+# Build & release artifacts (published via GitHub Releases, not git history)
+build/
+dist/
+release/
+packaging/_staged_bin/
+packaging/_staged_crt/
+packaging/_onefile_work/
+packaging/_setup_stub.py
+packaging/*.spec
+
+# Local runtime & user sessions
+user_data/
+*.bak
+*.log
+*.tmp
+.DS_Store
+Thumbs.db
