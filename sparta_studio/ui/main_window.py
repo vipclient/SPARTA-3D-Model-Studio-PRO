@@ -219,6 +219,12 @@ from sparta_studio.ui.v30_dialogs import (
     SoundStudioDialog,
     SprayCreatorDialog,
 )
+from sparta_studio.ui.v34_dialogs import (
+    AnimatedGlowDialog,
+    CsoAdapterDialog,
+    Decal3DProjectorDialog,
+    WeaponPackBuilderDialog,
+)
 from sparta_studio.ui.worker import StudioWorker
 
 
@@ -704,6 +710,9 @@ class SpartaMainWindow(QMainWindow):
 
         act(mTools, "🏠 Мастер задач (Что вы хотите сделать?)", self._open_quick_start_dlg)
         act(mTools, "🎭 Слои мешей / Грим / Свечение поверх модели (Fullbright / Плазма / Неон)", self._activate_overlay_mesh_tab)
+        act(mTools, "🎯 3D-Проекция PNG прямо по 3D-модели (через швы UV)...", self._open_decal_3d_proj_dlg)
+        act(mTools, "🌊 Живая плазма и Анимированное свечение (SkinFamilies / +0..+9 / ReAPI)...", self._open_animated_glow_dlg)
+        act(mTools, "🧬 Адаптер CSO / CS:CZ / CS:GO / Mixamo → CS 1.6 (Auto-Rig & Фиксер)...", self._open_cso_adapter_dlg)
         act(mTools, "📦 Менеджер пака скинов (Добавить / Заменить / Удалить скин в 1 клик)...", self._open_skin_pack_manager)
         act(mTools, "👕 Конструктор скина: вшить шапку / крылья / рюкзак в .mdl (без Blender)...", self._open_skin_kitbash_dlg)
         mTools.addSeparator()
@@ -741,6 +750,7 @@ class SpartaMainWindow(QMainWindow):
         mTools.addSeparator()
         act(mTools, "Сравнить с другой моделью (До / После)", self._dlg_compare_model)
 
+        act(mSrv, "🔫 Конструктор кастомного оружия «под ключ» (v_/p_/w_ + WAV + HUD + ReAPI)...", self._open_weapon_pack_dlg)
         act(mSrv, "🚀 Полный ревизор сборки cstrike/ (+1-клик авто-починка WAV / *T.mdl / .spr)...", self._open_server_auditor_dlg)
         act(mSrv, "Оптимизация сервера CS 1.6 (папка models/)", self._open_server_opt)
         act(mSrv, "Пакетная обработка (100+ моделей)", self._open_batch_dlg)
@@ -4784,9 +4794,85 @@ class SpartaMainWindow(QMainWindow):
         dlg = ServerAuditorDialog(parent=self)
         dlg.exec()
 
+    def _open_decal_3d_proj_dlg(self) -> None:
+        if not self._ensure_mdl_open("Сначала откройте модель .mdl для 3D-проекции PNG"):
+            return
+        assert self.mdl is not None
+        proj_meshes = self.viewport.get_visible_projection_meshes()
+        sel_body = list(self.viewport.primary.selected_body) if self.viewport.primary else None
+        sel_skin = self.viewport.primary.selected_skin if self.viewport.primary else 0
+        dlg = Decal3DProjectorDialog(
+            self.mdl,
+            projection_meshes=proj_meshes or None,
+            selected_body=sel_body,
+            selected_skin=sel_skin,
+            parent=self,
+        )
+        dlg.previewCanvasesReady.connect(self._on_decal_3d_live_preview)
+        dlg.applyToLayerRequested.connect(self._on_decal_3d_apply_to_layer)
+        dlg.mdlUpdated.connect(lambda p: self._load_mdl(Path(p), preserve_camera=True))
+        dlg.exec()
+
+    def _on_decal_3d_live_preview(self, canvases: dict, mat_key: str) -> None:
+        if not self.mdl or not canvases:
+            return
+        temp_lyr = OverlayLayerSpec(
+            name="3D-Превью",
+            material_key=mat_key,
+            offset_units=0.12,
+            visible=True,
+            canvases={int(k): v.copy() for k, v in canvases.items()},
+        )
+        bp_i = max(0, self.cbBodyPart.currentIndex())
+        sm_i = max(0, self.cbSubmodel.currentIndex())
+        sf = self.viewport.primary.selected_skin if self.viewport.primary else 0
+        sel_body = list(self.viewport.primary.selected_body) if self.viewport.primary else None
+        items = build_live_gl_preview_for_layers(
+            self.mdl, [temp_lyr], bp_idx=bp_i, sm_idx=sm_i, skin_family=sf, selected_body=sel_body,
+        )
+        self.viewport.set_overlay_preview_meshes(items)
+
+    def _on_decal_3d_apply_to_layer(self, canvases: dict, mat_key: str, name: str) -> None:
+        if not self.mdl or not canvases:
+            return
+        lyr = OverlayLayerSpec(
+            name=name or "3D-Проекция PNG",
+            material_key=mat_key,
+            offset_units=0.10,
+            visible=True,
+            canvases={int(k): v.copy() for k, v in canvases.items()},
+        )
+        self._overlay_layers.append(lyr)
+        self._activate_overlay_mesh_tab()
+        self._ovl_refresh_layers_list(keep_row=len(self._overlay_layers) - 1)
+        self._ovl_refresh_gl_preview()
+        self.status.showMessage("🎯 3D-проекция PNG добавлена в слои! Нажмите «Вшить слои в .mdl» или доработайте.")
+
+    def _open_animated_glow_dlg(self) -> None:
+        dlg = AnimatedGlowDialog(self.mdl, parent=self)
+        dlg.mdlUpdated.connect(lambda p: self._load_mdl(Path(p), preserve_camera=True))
+        dlg.exec()
+
+    def _open_weapon_pack_dlg(self) -> None:
+        dlg = WeaponPackBuilderDialog(self.mdl, parent=self)
+        dlg.exec()
+
+    def _open_cso_adapter_dlg(self) -> None:
+        dlg = CsoAdapterDialog(self.mdl, parent=self)
+        dlg.mdlUpdated.connect(lambda p: self._load_mdl(Path(p), preserve_camera=True))
+        dlg.exec()
+
     def _handle_quick_action(self, key: str) -> None:
         if key == "overlay_meshes":
             self._activate_overlay_mesh_tab()
+        elif key == "decal_3d_proj":
+            self._open_decal_3d_proj_dlg()
+        elif key == "animated_glow":
+            self._open_animated_glow_dlg()
+        elif key == "weapon_pack":
+            self._open_weapon_pack_dlg()
+        elif key == "cso_adapter":
+            self._open_cso_adapter_dlg()
         elif key == "skin_pack":
             self._open_skin_pack_manager()
         elif key == "skin_kitbash":
@@ -4962,6 +5048,23 @@ class SpartaMainWindow(QMainWindow):
         )
         bFitPng.clicked.connect(self._ovl_open_png_fitter)
         v2.addWidget(bFitPng)
+
+        v34_ovl_row = QHBoxLayout()
+        v34_ovl_row.setSpacing(5)
+        bProj3D = QPushButton(" 3D-Проекция PNG...")
+        bProj3D.setIcon(get_icon("target", "#DCE6F5", 14, "#F0BA49"))
+        bProj3D.setCursor(Qt.CursorShape.PointingHandCursor)
+        bProj3D.setToolTip("Бесшовная 3D-проекция PNG прямо по 3D-модели через все швы UV и несколько текстур!")
+        bProj3D.clicked.connect(self._open_decal_3d_proj_dlg)
+
+        bAnimGlow = QPushButton(" Живая плазма...")
+        bAnimGlow.setIcon(get_icon("bolt", "#DCE6F5", 14, "#00F0FF"))
+        bAnimGlow.setCursor(Qt.CursorShape.PointingHandCursor)
+        bAnimGlow.setToolTip("Превратить слой свечения в анимированную живую плазму / огонь / RGB (SkinFamilies + ReAPI)!")
+        bAnimGlow.clicked.connect(self._open_animated_glow_dlg)
+        v34_ovl_row.addWidget(bProj3D, 1)
+        v34_ovl_row.addWidget(bAnimGlow, 1)
+        v2.addLayout(v34_ovl_row)
 
         exp_sync_row = QHBoxLayout()
         exp_sync_row.setSpacing(5)

@@ -572,6 +572,10 @@ def make_brand_badge_pixmap(size: int = 56) -> QPixmap:
 # Quick-Start Task Key -> (icon_name, accent_color_hex)
 QUICK_ACTION_ICONS: dict[str, tuple[str, str]] = {
     "overlay_meshes": ("layers", "#39D2F7"),
+    "decal_3d_proj": ("image_fit", "#F0BA49"),
+    "animated_glow": ("bolt", "#00F0FF"),
+    "weapon_pack": ("weapon", "#FF6B72"),
+    "cso_adapter": ("import3d", "#3BD484"),
     "skin_pack": ("pack", "#F2B63D"),
     "skin_kitbash": ("kitbash", "#E56B4E"),
     "team_recolor": ("palette", "#5DA6FF"),

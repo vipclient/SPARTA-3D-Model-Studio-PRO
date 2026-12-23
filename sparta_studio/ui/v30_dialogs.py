@@ -36,6 +36,19 @@ from sparta_studio.core.v30_bsp_studio import (
     raycast_bsp_world,
     replace_bsp_texture_binary,
 )
+from sparta_studio.core.v34_animated_glow import (
+    generate_animated_glow_frames,
+    inject_animated_sequence_into_bsp,
+    load_animation_frames_from_file,
+)
+from sparta_studio.core.v34_bsp_advanced import (
+    CLASSIC_CS16_SKIES,
+    LIGHTMAP_PRESETS,
+    export_bsp_res_and_zip,
+    inspect_bsp_advanced,
+    patch_bsp_advanced,
+    scan_bsp_dependencies,
+)
 from sparta_studio.core.v30_creative_tools import (
     CROSSHAIR_PRESETS,
     SKYBOX_PRESETS,
@@ -642,15 +655,14 @@ class BspStudioDialog(QDialog):
         self.world_mesh: dict[str, Any] | None = None
         self.placements: list[dict[str, Any]] = []
         self._pending_tex_img: Image.Image | None = None
-        self.setWindowTitle("SPARTA BSP Map Studio — 3D-расстановщик рекламы и замена щитов в .bsp (без Hammer)")
+        self.setWindowTitle("SPARTA BSP Map Studio — Реклама .ini, Щиты, Спавны 32+, Ночь/Зима и .res ZIP (без Hammer)")
         self.resize(1180, 720)
 
         lay = QVBoxLayout(self)
         lay.setSpacing(6)
         lay.addWidget(_step_banner(
-            "🗺️ Откройте любую карту CS 1.6 (.bsp — например de_dust2.bsp).  "
-            "Вкладка 1: летайте WASD + зажмите мышь чтобы оглядеться, и кликните ЛКМ по стене — координаты баннера сразу попадут в .ini!  "
-            "Вкладка 2: замените любой рекламный щит или стену прямо внутри .bsp без Hammer и декомпиляции!"
+            "🗺️ Откройте карту CS 1.6 (.bsp — например de_dust2.bsp): расставляйте рекламу (.ini) в 3D, меняйте щиты "
+            "(в т.ч. анимированные +0..+9), расширяйте спавны до 32–40 слотов, делайте Ночь/Зиму через Lightmap и собирайте .res + FastDL ZIP!"
         ))
 
         top = QHBoxLayout()
@@ -777,8 +789,121 @@ class BspStudioDialog(QDialog):
         bSaveBsp.setMinimumHeight(38)
         bSaveBsp.clicked.connect(self._save_patched_bsp)
         tr_col.addWidget(bSaveBsp)
+
+        bAnimBsp = QPushButton("✨ Вшить анимированный баннер (+0..+9 GIF / перелив) в .bsp...")
+        bAnimBsp.setMinimumHeight(32)
+        bAnimBsp.clicked.connect(self._inject_animated_banner_bsp)
+        tr_col.addWidget(bAnimBsp)
         l2.addLayout(tr_col, 3)
         self.tabs.addTab(t2, "🖼 Замена щитов / текстур в .bsp")
+
+        # --- Tab 3 (v3.4.0): Spawns 32+ / Night & Winter Lightmap / Sky & Weather ---
+        t3 = QWidget()
+        l3 = QVBoxLayout(t3)
+        l3.setSpacing(8)
+        self.lblAdvBspInfo = QLabel("Откройте карту .bsp — здесь появятся статистика спавнов CT/T, текущее небо, погода и свет (LUMP_LIGHTING).")
+        self.lblAdvBspInfo.setWordWrap(True)
+        self.lblAdvBspInfo.setStyleSheet("color: #F0BA49; font-weight: 600; padding: 4px;")
+        l3.addWidget(self.lblAdvBspInfo)
+
+        adv_cols = QHBoxLayout()
+        gb_spw = QGroupBox("1. Расширение спавнов (без застревания в стенах!)")
+        f_spw = QFormLayout(gb_spw)
+        self.cbExpandSpawns = QComboBox()
+        self.cbExpandSpawns.addItem("Не изменять спавны", 0)
+        self.cbExpandSpawns.addItem("Расширить до 32 слотов (16 CT + 16 T)", 16)
+        self.cbExpandSpawns.addItem("Расширить до 36 слотов (18 CT + 18 T)", 18)
+        self.cbExpandSpawns.addItem("Расширить до 40 слотов (20 CT + 20 T)", 20)
+        f_spw.addRow("Авто-спавны:", self.cbExpandSpawns)
+        lbl_sp_hint = QLabel("Проверяет реальное BSP-дерево коллизий (32×32×72 юнита) и твёрдый пол — игроки не спавнятся в стенах!")
+        lbl_sp_hint.setWordWrap(True)
+        lbl_sp_hint.setStyleSheet("color: #93A5C0; font-size: 11px;")
+        f_spw.addRow(lbl_sp_hint)
+
+        self.cbNewSky = QComboBox()
+        self.cbNewSky.setEditable(True)
+        self.cbNewSky.addItem("(не менять skyname)", "")
+        for sk in CLASSIC_CS16_SKIES:
+            self.cbNewSky.addItem(sk, sk)
+        f_spw.addRow("Новое небо (skyname):", self.cbNewSky)
+
+        self.cbWeather = QComboBox()
+        self.cbWeather.addItem("Оставить текущую погоду", "keep")
+        self.cbWeather.addItem("❄️ Добавить снег (env_snow)", "snow")
+        self.cbWeather.addItem("🌧 Добавить дождь (env_rain)", "rain")
+        self.cbWeather.addItem("Убрать снег / дождь", "none")
+        f_spw.addRow("Погода на карте:", self.cbWeather)
+
+        self.chkFog = QCheckBox("Добавить атмосферный туман (env_fog)")
+        f_spw.addRow(self.chkFog)
+
+        self.chkMuteAmb = QCheckBox("Отключить фоновые звуки карты (удалить ambient_generic)")
+        f_spw.addRow(self.chkMuteAmb)
+        adv_cols.addWidget(gb_spw, 1)
+
+        gb_lm = QGroupBox("2. Освещение карты (LUMP_LIGHTING — Ночь / Зима без Hammer!)")
+        f_lm = QFormLayout(gb_lm)
+        self.cbLightPreset = QComboBox()
+        self.cbLightPreset.addItem("Не менять освещение (оставить оригинал)", "")
+        for lk, ld in LIGHTMAP_PRESETS.items():
+            self.cbLightPreset.addItem(ld["name_ru"], lk)
+        self.cbLightPreset.currentIndexChanged.connect(self._on_light_preset_changed)
+        f_lm.addRow("Режим освещения:", self.cbLightPreset)
+
+        self.lblLmHint = QLabel("Прямое бинарное затемнение/тонирование lightmap за <0.2 сек: сохраняет яркие фонари и тени карты!")
+        self.lblLmHint.setWordWrap(True)
+        self.lblLmHint.setStyleSheet("color: #93A5C0; font-size: 11px;")
+        f_lm.addRow(self.lblLmHint)
+        adv_cols.addWidget(gb_lm, 1)
+        l3.addLayout(adv_cols)
+
+        bSaveAdvBsp = QPushButton("💾 Применить правки (Спавны / Ночь / Погода) и сохранить .bsp...")
+        bSaveAdvBsp.setProperty("accent", "ok")
+        bSaveAdvBsp.setMinimumHeight(40)
+        bSaveAdvBsp.clicked.connect(self._save_advanced_bsp)
+        l3.addWidget(bSaveAdvBsp)
+        l3.addStretch(1)
+        self.tabs.addTab(t3, "🌙 Спавны 32+ / Ночь / Погода")
+
+        # --- Tab 4 (v3.4.0): BSP Dependency Scanner -> maps/<map>.res + FastDL ZIP ---
+        t4 = QWidget()
+        l4 = QVBoxLayout(t4)
+        l4.setSpacing(6)
+        r4_top = QHBoxLayout()
+        self.chkIncludeStock = QCheckBox("Включать стандартные ресурсы CS 1.6 (halflife.wad / desert)")
+        bScanDeps = QPushButton("🔍 Просканировать зависимости карты (.wad / небо / модели / спрайты / звуки)")
+        bScanDeps.setProperty("accent", "sparta")
+        bScanDeps.clicked.connect(self._scan_bsp_deps)
+        r4_top.addWidget(bScanDeps, 1)
+        r4_top.addWidget(self.chkIncludeStock)
+        l4.addLayout(r4_top)
+
+        self.lblDepSummary = QLabel("Нажмите «Просканировать», чтобы проверить все файлы, нужные клиентам, и собрать maps/<map>.res + ZIP.")
+        self.lblDepSummary.setStyleSheet("color: #F0BA49; font-weight: 600;")
+        l4.addWidget(self.lblDepSummary)
+
+        dep_split = QHBoxLayout()
+        self.tblDeps = QTableWidget(0, 4)
+        self.tblDeps.setHorizontalHeaderLabels(["Тип", "Путь в cstrike/", "Статус", "КБ"])
+        self.tblDeps.verticalHeader().setVisible(False)
+        self.tblDeps.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        self.tblDeps.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        self.tblDeps.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        self.tblDeps.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        dep_split.addWidget(self.tblDeps, 3)
+
+        self.txtResPreview = QPlainTextEdit()
+        self.txtResPreview.setReadOnly(True)
+        self.txtResPreview.setPlaceholderText("Здесь появится готовый текст maps/<map>.res...")
+        dep_split.addWidget(self.txtResPreview, 2)
+        l4.addLayout(dep_split, 1)
+
+        bExportResZip = QPushButton("📦 Сохранить maps/<map>.res + полный FastDL ZIP со всеми ресурсами...")
+        bExportResZip.setProperty("accent", "ok")
+        bExportResZip.setMinimumHeight(38)
+        bExportResZip.clicked.connect(self._export_res_zip)
+        l4.addWidget(bExportResZip)
+        self.tabs.addTab(t4, "📦 Зависимости .res + FastDL ZIP")
 
         lay.addWidget(self.tabs, 1)
 
@@ -827,6 +952,7 @@ class BspStudioDialog(QDialog):
                 self.cbSpawn.addItem("Центр карты", 0)
             self.cbSpawn.blockSignals(False)
             self._populate_tex_list()
+            self._refresh_adv_bsp_info()
             self.lblMapStats.setText(
                 f"Карта: {b.path.name} | Треугольников: {m['total_triangles']} | Текстур: {len(b.textures)} | Спавнов: {len(b.spawn_points)}"
             )
@@ -951,6 +1077,151 @@ class BspStudioDialog(QDialog):
         txt = export_bsp_placements_ini(self.bsp.path.name if self.bsp else "de_dust2", self.placements)
         Path(out_p).write_text(txt, encoding="utf-8")
         QMessageBox.information(self, "Сохранено!", f"Готовый конфиг координат сохранён:\n{out_p}")
+
+    def _refresh_adv_bsp_info(self) -> None:
+        if not self.bsp:
+            return
+        info = inspect_bsp_advanced(self.bsp)
+        warn = "  ⚠️ МАЛО ДЛЯ 32 СЛОТОВ!" if info["needs_more_spawns"] else "  ✅ Хватает на 32 слота"
+        self.lblAdvBspInfo.setText(
+            f"Карта: {info['map_name']}.bsp | Спавны: CT = {info['ct_count']}, T = {info['t_count']} (итого {info['total_slots']} слотов{warn})\n"
+            f"Небо: {info['skyname']} | Погода: {', '.join(info['weather']) or 'нет'} | Звуков ambient_generic: {len(info['ambients'])} | Lightmap: {info['lightmap_bytes'] // 1024} КБ"
+        )
+        if info["needs_more_spawns"]:
+            self.cbExpandSpawns.setCurrentIndex(1)
+
+    def _on_light_preset_changed(self) -> None:
+        lk = str(self.cbLightPreset.currentData() or "")
+        if lk and lk in LIGHTMAP_PRESETS:
+            self.lblLmHint.setText(LIGHTMAP_PRESETS[lk]["hint_ru"])
+        else:
+            self.lblLmHint.setText("Освещение карты останется оригинальным.")
+
+    def _save_advanced_bsp(self) -> None:
+        if not self.bsp:
+            QMessageBox.warning(self, "Карта не открыта", "Сначала откройте .bsp карту сверху.")
+            return
+        lk = str(self.cbLightPreset.currentData() or "") or None
+        sp_n = int(self.cbExpandSpawns.currentData() or 0)
+        sky_txt = self.cbNewSky.currentData()
+        if sky_txt is None:
+            raw_t = self.cbNewSky.currentText().strip()
+            sky_txt = "" if raw_t.startswith("(") else raw_t
+        suffix = f"_{lk.split('_')[0]}" if lk else ("_32slots" if sp_n > 0 else "_mod")
+        default_out = str(self.bsp.path.with_name(f"{self.bsp.path.stem}{suffix}.bsp"))
+        out_p, _ = QFileDialog.getSaveFileName(self, "Сохранить обновлённую карту (.bsp)", default_out, "GoldSrc BSP (*.bsp)")
+        if not out_p:
+            return
+
+        def _done(res: dict[str, Any]) -> None:
+            QMessageBox.information(
+                self, "Карта .bsp обновлена!",
+                f"Файл сохранён: {res['bsp_path']} ({res['bsp_size'] // 1024} КБ)\n"
+                f"Спавны: CT = {res['ct_count']} (+{res['added_ct']}), T = {res['t_count']} (+{res['added_t']}) → {res['total_slots']} слотов\n"
+                f"Небо: {res['skyname']} | Погода: {', '.join(res['weather']) or 'без изменений'}\n"
+                f"Lightmap изменён: {'Да' if res['lightmap_patched'] else 'Нет'} | Отключено ambient-звуков: {res['muted_ambients']}",
+            )
+            self._load_bsp_file(res["bsp_path"])
+
+        _run_async_dlg(
+            self, "Патч карты .bsp (спавны / lightmap / сущности)...",
+            patch_bsp_advanced, _done, "Ошибка патча BSP",
+            self.bsp.path, out_p,
+            expand_spawns_per_team=sp_n,
+            lightmap_preset=lk,
+            new_skyname=str(sky_txt or "") or None,
+            weather_mode=str(self.cbWeather.currentData() or "keep"),
+            fog_enabled=self.chkFog.isChecked(),
+            mute_ambients=self.chkMuteAmb.isChecked(),
+        )
+
+    def _inject_animated_banner_bsp(self) -> None:
+        if not self.bsp:
+            QMessageBox.warning(self, "Карта не открыта", "Сначала откройте карту .bsp и выберите текстуру щита слева.")
+            return
+        cur = self.listBspTex.currentItem()
+        if cur is None:
+            QMessageBox.warning(self, "Выберите текстуру", "Выберите текстуру щита/стены в списке слева.")
+            return
+        ti = int(cur.data(Qt.ItemDataRole.UserRole))
+        t = self.bsp.textures[ti]
+        f, _ = QFileDialog.getOpenFileName(
+            self, "Выберите GIF / WebP / MP4 (или статичный PNG для неонового перелива)", "",
+            "Animations & Images (*.gif *.webp *.apng *.mp4 *.avi *.png *.jpg)",
+        )
+        if not f:
+            return
+        ext = Path(f).suffix.lower()
+        try:
+            if ext in (".gif", ".webp", ".apng", ".mp4", ".avi"):
+                frames = load_animation_frames_from_file(f, (t.width, t.height), max_frames=8)
+            else:
+                with Image.open(f) as im:
+                    frames = generate_animated_glow_frames(im.convert("RGBA").resize((t.width, t.height)), effect_key="neon_scan", num_frames=8)
+        except Exception as ex:
+            QMessageBox.warning(self, "Ошибка кадров", str(ex))
+            return
+        default_out = str(self.bsp.path.with_name(f"{self.bsp.path.stem}_animad.bsp"))
+        out_p, _ = QFileDialog.getSaveFileName(self, "Сохранить карту с анимированным баннером (.bsp)", default_out, "GoldSrc BSP (*.bsp)")
+        if not out_p:
+            return
+
+        def _done(res: dict[str, Any]) -> None:
+            QMessageBox.information(
+                self, "Анимированный баннер вшит!",
+                f"Вшита последовательность из {res['num_frames']} кадров ({', '.join(res['frame_names'])})!\n"
+                f"Файл: {res['bsp_path']}\nВ CS 1.6 баннер начнёт анимироваться автоматически без плагинов!",
+            )
+            self._load_bsp_file(res["bsp_path"])
+
+        _run_async_dlg(
+            self, "Вшивка анимированной последовательности +0..+9 в .bsp...",
+            inject_animated_sequence_into_bsp, _done, "Ошибка анимации BSP",
+            self.bsp.path, ti, frames, out_p,
+        )
+
+    def _scan_bsp_deps(self) -> None:
+        if not self.bsp:
+            QMessageBox.warning(self, "Карта не открыта", "Сначала откройте .bsp карту.")
+            return
+        res = scan_bsp_dependencies(self.bsp.path, include_stock_assets=self.chkIncludeStock.isChecked())
+        self.lblDepSummary.setText(
+            f"Карта: {res['map_name']}.bsp | Всего зависимостей: {len(res['dependencies'])} | "
+            f"Найдено на диске: {res['found_count']} | Отсутствует: {res['missing_count']}"
+        )
+        self.tblDeps.setRowCount(0)
+        for it in res["dependencies"]:
+            r = self.tblDeps.rowCount()
+            self.tblDeps.insertRow(r)
+            self.tblDeps.setItem(r, 0, QTableWidgetItem(it["kind"]))
+            self.tblDeps.setItem(r, 1, QTableWidgetItem(it["rel_path"]))
+            st = QTableWidgetItem("✅ Найден" if it["found"] else "❌ Не найден")
+            st.setForeground(QColor("#3BD484" if it["found"] else "#FF6B72"))
+            self.tblDeps.setItem(r, 2, st)
+            self.tblDeps.setItem(r, 3, QTableWidgetItem(f"{it['size_kb']:.1f}" if it["found"] else "—"))
+        self.txtResPreview.setPlainText(res["res_text"])
+
+    def _export_res_zip(self) -> None:
+        if not self.bsp:
+            QMessageBox.warning(self, "Карта не открыта", "Сначала откройте .bsp карту.")
+            return
+        default_zip = str(self.bsp.path.with_name(f"{self.bsp.path.stem}_fastdl_pack.zip"))
+        out_zip, _ = QFileDialog.getSaveFileName(self, "Сохранить FastDL ZIP карты + .res", default_zip, "ZIP Archive (*.zip)")
+        if not out_zip:
+            return
+
+        def _done(res: dict[str, Any]) -> None:
+            QMessageBox.information(
+                self, "Архив карты и .res готовы!",
+                f"Упаковано файлов: {res['packed_files']} | Не найдено на диске: {res['missing_count']}\n"
+                f"Файл .res: {res['res_path']}\nZIP-архив: {res['zip_path']} ({res['zip_size'] // 1024} КБ)",
+            )
+
+        _run_async_dlg(
+            self, "Сборка maps/<map>.res и FastDL ZIP...",
+            export_bsp_res_and_zip, _done, "Ошибка упаковки BSP",
+            self.bsp.path, out_zip, include_stock_assets=self.chkIncludeStock.isChecked(),
+        )
 
 
 # ===========================================================================
