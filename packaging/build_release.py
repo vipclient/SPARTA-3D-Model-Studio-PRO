@@ -28,7 +28,7 @@ BIN_STAGE = PKG_DIR / "_staged_bin"
 CRT_STAGE = PKG_DIR / "_staged_crt"
 ICON_PATH = PKG_DIR / "sparta_studio.ico"
 ICON_PNG_PATH = PKG_DIR / "sparta_studio.png"
-VERSION = "3.4.0"
+VERSION = "3.5.0"
 
 # Prefer Python 3.8 Win7+ venv if available; fall back to current interpreter
 WIN7_PY = ROOT / ".venv_win7" / "Scripts" / "python.exe"

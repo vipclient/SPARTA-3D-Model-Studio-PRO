@@ -592,4 +592,11 @@ QUICK_ACTION_ICONS: dict[str, tuple[str, str]] = {
     "sound_studio": ("sound", "#3BD484"),
     "server_auditor": ("auditor", "#3BD484"),
     "amxx_plugin": ("code", "#F2B63D"),
+    "bone_rig_paint": ("kitbash", "#FF8C42"),
+    "fastdl_manager": ("auditor", "#39D2F7"),
+    "combat_sim": ("target", "#FF6B72"),
+    "hats_pack": ("pack", "#F0BA49"),
+    "texture_remaster": ("palette", "#B185FF"),
+    "anim_donor": ("weapon", "#39D2F7"),
+    "presets_updates": ("hub", "#F0BA49"),
 }

@@ -49,6 +49,13 @@ from sparta_studio.core.v34_bsp_advanced import (
     patch_bsp_advanced,
     scan_bsp_dependencies,
 )
+from sparta_studio.core.v35_bsp_seasonal_reskin import (
+    SEASONAL_THEMES,
+    is_bsp_texture_protected,
+    preview_seasonal_texture,
+    reskin_bsp_seasonal_binary,
+    reskin_wad3_seasonal,
+)
 from sparta_studio.core.v30_creative_tools import (
     CROSSHAIR_PRESETS,
     SKYBOX_PRESETS,
@@ -905,6 +912,86 @@ class BspStudioDialog(QDialog):
         l4.addWidget(bExportResZip)
         self.tabs.addTab(t4, "📦 Зависимости .res + FastDL ZIP")
 
+        # --- Tab 5 (v3.5.0): Seasonal Reskin (.bsp + .wad) ---
+        t5 = QWidget()
+        l5 = QVBoxLayout(t5)
+        l5.setSpacing(7)
+        l5.addWidget(_step_banner(
+            "❄️ Перекрасьте ВСЮ карту CS 1.6 (.bsp) или WAD-архив в Зиму (снег), Кибер-Ночь, Хэллоуин, Джунгли или Золотую пустыню в 1 клик! "
+            "Автоматически защищает прозрачные {решётки}, воду, анимированные +0..+9 и служебные текстуры (clip/sky/aaatrigger)."
+        ))
+
+        s5_cols = QHBoxLayout()
+        s5_left = QVBoxLayout()
+        gb_s5 = QGroupBox("Настройки сезонного рескина")
+        f5 = QFormLayout(gb_s5)
+
+        self.cbSeasonTheme = QComboBox()
+        for sk, scfg in SEASONAL_THEMES.items():
+            self.cbSeasonTheme.addItem(scfg["name_ru"], sk)
+        self.cbSeasonTheme.currentIndexChanged.connect(self._update_seasonal_preview)
+        f5.addRow("Сезонная тема:", self.cbSeasonTheme)
+
+        st_r = QHBoxLayout()
+        self.sldSeasonStr = QSlider(Qt.Orientation.Horizontal)
+        self.sldSeasonStr.setRange(20, 100)
+        self.sldSeasonStr.setValue(90)
+        self.lblSeasonStr = QLabel("90%")
+        self.sldSeasonStr.valueChanged.connect(lambda v: (self.lblSeasonStr.setText(f"{v}%"), self._update_seasonal_preview()))
+        st_r.addWidget(self.sldSeasonStr, 1)
+        st_r.addWidget(self.lblSeasonStr)
+        f5.addRow("Сила эффекта:", st_r)
+
+        self.chkSeasonLm = QCheckBox("Также перекрасить освещение карты (Lightmap)")
+        self.chkSeasonLm.setChecked(True)
+        self.chkSeasonWeather = QCheckBox("Добавить погоду темы (env_snow / env_rain)")
+        self.chkSeasonWeather.setChecked(True)
+        self.chkSeasonSky = QCheckBox("Сменить небо (skyname) под выбранный сезон")
+        self.chkSeasonSky.setChecked(True)
+        f5.addRow(self.chkSeasonLm)
+        f5.addRow(self.chkSeasonWeather)
+        f5.addRow(self.chkSeasonSky)
+
+        self.lblSeasonHint = QLabel("")
+        self.lblSeasonHint.setWordWrap(True)
+        self.lblSeasonHint.setStyleSheet("color: #93A5C0; font-size: 11px;")
+        f5.addRow(self.lblSeasonHint)
+        s5_left.addWidget(gb_s5)
+
+        bReskinBsp = QPushButton("❄️ Перекрасить открытую карту (.bsp) в 1 клик...")
+        bReskinBsp.setProperty("accent", "ok")
+        bReskinBsp.setMinimumHeight(40)
+        bReskinBsp.clicked.connect(self._run_seasonal_bsp)
+        s5_left.addWidget(bReskinBsp)
+
+        bReskinWad = QPushButton("🧱 Перекрасить отдельный WAD-архив (.wad) в выбранный сезон...")
+        bReskinWad.setProperty("accent", "sparta")
+        bReskinWad.setMinimumHeight(36)
+        bReskinWad.clicked.connect(self._run_seasonal_wad)
+        s5_left.addWidget(bReskinWad)
+        s5_left.addStretch(1)
+        s5_cols.addLayout(s5_left, 2)
+
+        s5_right = QVBoxLayout()
+        self.lblSeasonPvCap = QLabel("Живое превью текстуры карты (До / После):")
+        self.lblSeasonPvCap.setStyleSheet("color: #F0BA49; font-weight: 600;")
+        s5_right.addWidget(self.lblSeasonPvCap)
+        pv5 = QHBoxLayout()
+        self.lblSeasonOld = QLabel("Оригинал текстуры")
+        self.lblSeasonOld.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lblSeasonOld.setMinimumSize(210, 210)
+        self.lblSeasonOld.setStyleSheet("background: #10151E; border: 1px solid #2D394D; border-radius: 5px;")
+        self.lblSeasonNew = QLabel("После сезонного рескина")
+        self.lblSeasonNew.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lblSeasonNew.setMinimumSize(210, 210)
+        self.lblSeasonNew.setStyleSheet("background: #10151E; border: 1px solid #2D394D; border-radius: 5px;")
+        pv5.addWidget(self.lblSeasonOld, 1)
+        pv5.addWidget(self.lblSeasonNew, 1)
+        s5_right.addLayout(pv5, 1)
+        s5_cols.addLayout(s5_right, 3)
+        l5.addLayout(s5_cols, 1)
+        self.tabs.addTab(t5, "❄️ Сезонный рескин (.bsp / .wad)")
+
         lay.addWidget(self.tabs, 1)
 
         bot = QHBoxLayout()
@@ -953,6 +1040,7 @@ class BspStudioDialog(QDialog):
             self.cbSpawn.blockSignals(False)
             self._populate_tex_list()
             self._refresh_adv_bsp_info()
+            self._update_seasonal_preview()
             self.lblMapStats.setText(
                 f"Карта: {b.path.name} | Треугольников: {m['total_triangles']} | Текстур: {len(b.textures)} | Спавнов: {len(b.spawn_points)}"
             )
@@ -1221,6 +1309,88 @@ class BspStudioDialog(QDialog):
             self, "Сборка maps/<map>.res и FastDL ZIP...",
             export_bsp_res_and_zip, _done, "Ошибка упаковки BSP",
             self.bsp.path, out_zip, include_stock_assets=self.chkIncludeStock.isChecked(),
+        )
+
+    def _update_seasonal_preview(self) -> None:
+        tk = str(self.cbSeasonTheme.currentData() or "winter_snow")
+        tcfg = SEASONAL_THEMES.get(tk, {})
+        self.lblSeasonHint.setText(tcfg.get("hint_ru", ""))
+        if not self.bsp:
+            return
+        # Pick current selected texture on Tab 2 or first valid embedded/loaded texture
+        sample_tex = None
+        cur = self.listBspTex.currentItem()
+        if cur is not None:
+            ti = int(cur.data(Qt.ItemDataRole.UserRole))
+            if 0 <= ti < len(self.bsp.textures) and self.bsp.textures[ti].rgba is not None:
+                sample_tex = self.bsp.textures[ti]
+        if sample_tex is None:
+            for t in self.bsp.textures:
+                if t.rgba is not None and t.width >= 32 and t.height >= 32 and not is_bsp_texture_protected(t.name):
+                    sample_tex = t
+                    break
+        if sample_tex is None or sample_tex.rgba is None:
+            return
+        strength = self.sldSeasonStr.value() / 100.0
+        res_rgba = preview_seasonal_texture(sample_tex.rgba, sample_tex.name, theme_key=tk, strength=strength)
+        self.lblSeasonPvCap.setText(f"Превью «{sample_tex.name}» ({sample_tex.width}×{sample_tex.height}) → {tcfg.get('name_ru', tk)}:")
+        self.lblSeasonOld.setPixmap(_pil_to_pix(Image.fromarray(sample_tex.rgba, mode="RGBA"), 230, 220))
+        self.lblSeasonNew.setPixmap(_pil_to_pix(Image.fromarray(res_rgba, mode="RGBA"), 230, 220))
+
+    def _run_seasonal_bsp(self) -> None:
+        if not self.bsp:
+            QMessageBox.warning(self, "Карта не открыта", "Сначала откройте карту .bsp сверху.")
+            return
+        tk = str(self.cbSeasonTheme.currentData() or "winter_snow")
+        sfx = tk.split("_")[0]
+        default_out = str(self.bsp.path.with_name(f"{self.bsp.path.stem}_{sfx}.bsp"))
+        out_p, _ = QFileDialog.getSaveFileName(self, "Сохранить сезонную карту (.bsp)", default_out, "GoldSrc BSP (*.bsp)")
+        if not out_p:
+            return
+
+        def _done(res: dict[str, Any]) -> None:
+            QMessageBox.information(
+                self, "Сезонный рескин карты готов!",
+                f"Файл сохранён: {res['bsp_path']} ({res['bsp_size'] // 1024} КБ)\n"
+                f"Перекрашено текстур: {res['reskinned_textures']} из {res['total_textures']} | Защищено (решётки/вода/clip): {res['skipped_protected']}\n"
+                f"Lightmap: {'обновлён' if res['lightmap_patched'] else 'без изменений'} | Тема: {res['theme_key']}",
+            )
+            self._load_bsp_file(res["bsp_path"])
+
+        _run_async_dlg(
+            self, f"Сезонный рескин {self.bsp.path.name} ({tk})...",
+            reskin_bsp_seasonal_binary, _done, "Ошибка сезонного рескина BSP",
+            self.bsp.path, out_p,
+            theme_key=tk,
+            strength=self.sldSeasonStr.value() / 100.0,
+            also_patch_lightmap=self.chkSeasonLm.isChecked(),
+            also_add_weather=self.chkSeasonWeather.isChecked(),
+            also_set_sky=self.chkSeasonSky.isChecked(),
+        )
+
+    def _run_seasonal_wad(self) -> None:
+        wad_in, _ = QFileDialog.getOpenFileName(self, "Выберите WAD3-архив текстур (.wad)", "", "GoldSrc WAD3 (*.wad *.WAD)")
+        if not wad_in:
+            return
+        tk = str(self.cbSeasonTheme.currentData() or "winter_snow")
+        sfx = tk.split("_")[0]
+        default_out = str(Path(wad_in).with_name(f"{Path(wad_in).stem}_{sfx}.wad"))
+        out_p, _ = QFileDialog.getSaveFileName(self, "Сохранить сезонный WAD3 (.wad)", default_out, "GoldSrc WAD3 (*.wad)")
+        if not out_p:
+            return
+
+        def _done(res: dict[str, Any]) -> None:
+            prot_c = max(0, int(res["total_entries"]) - int(res["reskinned_count"]))
+            QMessageBox.information(
+                self, "Сезонный WAD готов!",
+                f"WAD сохранён: {res['wad_path']} ({res['wad_size'] // 1024} КБ)\n"
+                f"Перекрашено текстур: {res['reskinned_count']} из {res['total_entries']} | Защищено/пропущено: {prot_c}",
+            )
+
+        _run_async_dlg(
+            self, f"Сезонный рескин WAD3 ({tk})...",
+            reskin_wad3_seasonal, _done, "Ошибка сезонного рескина WAD3",
+            wad_in, out_p, theme_key=tk, strength=self.sldSeasonStr.value() / 100.0,
         )
 
 

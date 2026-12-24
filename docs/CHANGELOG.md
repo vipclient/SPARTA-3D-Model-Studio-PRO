@@ -1,5 +1,26 @@
 # Changelog — SPARTA 3D Model Studio PRO
 
+## [3.5.0] — 2026-12-24 (8 новых студий: 3D-Кисть костей + Тест позы, Сезонный рескин карт .bsp/.wad, Менеджер FastDL .bz2 + URL-тест, Симулятор боя 1-го лица + CS 1.6 Песочница, Пак шапок 1 Precache + ReAPI /hats, HD-Ремастер До/После, Донор анимаций RLE, Пресеты .s3dpreset + Обновления GitHub)
+
+### Добавлено
+1. **3D-Кисть привязки к костям + Живой тест позы + T/A-pose корректор (`core/v35_bone_rig_paint.py`, `BoneRigPaintDialog`):** радужная 3D-карта весов, 3D-сфера и 1-клик «весь остров», зеркало `L ↔ R`, живой тест любой анимации и бинарная запись `.mdl`.
+2. **Сезонный рескин целых карт `.bsp` и `.wad` (`core/v35_bsp_seasonal_reskin.py`, вкладка 5 в `BspStudioDialog`):** 5 тем (`Зима/Снег`, `Кибер-Ночь`, `Хэллоуин`, `Джунгли`, `Золотая пустыня`), защита `{masked}` / `!water` / `+0..+9` / `CLIP/SKY/AAATRIGGER`, синхронный Lightmap, погода и `skyname`.
+3. **Менеджер FastDL (`core/v35_fastdl_manager.py`, `FastDlManagerDialog`):** инкрементальное `.bz2` зеркало, аудит Linux-регистра/пробелов и живой многопоточный тест `sv_downloadurl` (`200 OK .bz2 / raw / 404 / 403 / 503`).
+4. **Симулятор боя CS 1.6 (1-е лицо HUD) + Безопасная песочница CS 1.6 (`core/v35_combat_sim.py`, `CombatSimulatorDialog`):** аутентичный HUD CS 1.6, стрельба, отдача, дульная вспышка, `cl_righthand 0`, звуки `event 5004` и 1-клик запуск теста в CS 1.6 через `cstrike_addon/` без изменения `cstrike/`.
+5. **Конструктор пака шапок / крыльев / масок (`core/v35_hats_pack_builder.py`, `HatsPackBuilderDialog`):** 1..40 аксессуаров → 1 `sparta_hats_pack.mdl` (= 1 слот precache) + ReAPI плагин `/hats` (0 warnings в `amxxpc`) + ZIP `cstrike/`.
+6. **HD-Ремастер старых текстур CS 1.6 (`core/v35_texture_remaster.py`, `TextureRemasterDialog`):** апскейл `128/256 → 512px`, шумодав, резкость, 6 процедурных фактур (металл, карбон, ткань, камуфляж, царапины, золото), интерактивный ползунок **До / После ◀▶**, PSNR и пакетный ремастер `.mdl`.
+7. **Донор анимаций (`v_A → v_B`) и Твикер поз (`core/v35_anim_donor_tweaker.py`, `AnimDonorTweakerDialog`):** чистый Python бинарный GoldSrc RLE `mstudioanim_t` кодировщик, сдвиг/поворот костей, «дыхание» в `idle`, масштаб отдачи и перенос анимаций + событий `5004` с донора без `studiomdl.exe`.
+8. **Галерея 10 пресетов сообщества (`.s3dpreset`) и Проверка обновлений GitHub (`core/v35_updates_presets.py`, `PresetsAndUpdatesDialog`):** экспорт/импорт `.s3dpreset` JSON и 1-клик проверка релизов GitHub.
+
+## [3.4.0] — 2026-12-23 (3D-Проекция PNG через швы UV, Живая плазма SkinFamilies / +0..+9, BSP Спавны 32–40 / Ночь Lightmap / .res ZIP, Конструктор оружия под ключ, Адаптер CSO/CS:CZ/CS:GO/Mixamo → CS 1.6)
+
+### Добавлено
+1. **3D-Проекция PNG прямо по 3D-модели (`core/v34_decal_3d_projector.py`, `Decal3DProjectorDialog`).**
+2. **Анимированное свечение и «Живая плазма» (`core/v34_animated_glow.py`, `AnimatedGlowDialog`).**
+3. **Продвинутый BSP-редактор без Hammer (`core/v34_bsp_advanced.py`, вкладки 3–4 в `BspStudioDialog`).**
+4. **Конструктор кастомного оружия «под ключ» (`core/v34_weapon_pack_builder.py`, `WeaponPackBuilderDialog`).**
+5. **Адаптер CSO / CS:CZ / CS:GO / Mixamo → CS 1.6 (`core/v34_cso_adapter.py`, `CsoAdapterDialog`).**
+
 ## [3.3.0] — 2026-12-10 (Визуальная подгонка готовых PNG на слои + Экспорт текстур и UV в PNG в 1 клик + Живая авто-синхронизация Ctrl+S для Photoshop / Paint.NET / GIMP)
 
 ### Добавлено

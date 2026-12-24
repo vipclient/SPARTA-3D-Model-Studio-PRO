@@ -225,6 +225,15 @@ from sparta_studio.ui.v34_dialogs import (
     Decal3DProjectorDialog,
     WeaponPackBuilderDialog,
 )
+from sparta_studio.ui.v35_dialogs import (
+    AnimDonorTweakerDialog,
+    BoneRigPaintDialog,
+    CombatSimulatorDialog,
+    FastDlManagerDialog,
+    HatsPackBuilderDialog,
+    PresetsAndUpdatesDialog,
+    TextureRemasterDialog,
+)
 from sparta_studio.ui.worker import StudioWorker
 
 
@@ -713,6 +722,10 @@ class SpartaMainWindow(QMainWindow):
         act(mTools, "🎯 3D-Проекция PNG прямо по 3D-модели (через швы UV)...", self._open_decal_3d_proj_dlg)
         act(mTools, "🌊 Живая плазма и Анимированное свечение (SkinFamilies / +0..+9 / ReAPI)...", self._open_animated_glow_dlg)
         act(mTools, "🧬 Адаптер CSO / CS:CZ / CS:GO / Mixamo → CS 1.6 (Auto-Rig & Фиксер)...", self._open_cso_adapter_dlg)
+        act(mTools, "🦴 3D-Кисть привязки костей + Тест позы + T/A-pose корректор...", self._open_bone_rig_paint_dlg)
+        act(mTools, "✨ HD-Ремастер старых текстур CS 1.6 (До/После + 6 фактур)...", self._open_texture_remaster_dlg)
+        act(mTools, "🎬 Донор анимаций (v_A → v_B) и Твикер поз оружия/рук...", self._open_anim_donor_dlg)
+        act(mTools, "🔫 Симулятор боя CS 1.6 (1-е лицо HUD + 1-клик тест в CS 1.6)...", self._open_combat_sim_dlg)
         act(mTools, "📦 Менеджер пака скинов (Добавить / Заменить / Удалить скин в 1 клик)...", self._open_skin_pack_manager)
         act(mTools, "👕 Конструктор скина: вшить шапку / крылья / рюкзак в .mdl (без Blender)...", self._open_skin_kitbash_dlg)
         mTools.addSeparator()
@@ -750,6 +763,8 @@ class SpartaMainWindow(QMainWindow):
         mTools.addSeparator()
         act(mTools, "Сравнить с другой моделью (До / После)", self._dlg_compare_model)
 
+        act(mSrv, "🎩 Конструктор пака шапок / крыльев (1 Precache + ReAPI /hats)...", self._open_hats_pack_dlg)
+        act(mSrv, "🌐 Менеджер FastDL (.bz2 зеркало + аудит Linux + тест sv_downloadurl)...", self._open_fastdl_manager_dlg)
         act(mSrv, "🔫 Конструктор кастомного оружия «под ключ» (v_/p_/w_ + WAV + HUD + ReAPI)...", self._open_weapon_pack_dlg)
         act(mSrv, "🚀 Полный ревизор сборки cstrike/ (+1-клик авто-починка WAV / *T.mdl / .spr)...", self._open_server_auditor_dlg)
         act(mSrv, "Оптимизация сервера CS 1.6 (папка models/)", self._open_server_opt)
@@ -767,6 +782,9 @@ class SpartaMainWindow(QMainWindow):
         self.actSoftGl.setCheckable(True)
         self.actSoftGl.setChecked(str(self.settings.value("force_software_gl", False)).strip().lower() in ("1", "true", "yes"))
         act(mSet, "Сбросить расположение панелей", self._reset_docks)
+        mSet.addSeparator()
+        act(mSet, "✨ Галерея пресетов сообщества (.s3dpreset)...", lambda: self._open_presets_updates_dlg(0))
+        act(mSet, "🔄 Проверить обновления (GitHub Releases)...", lambda: self._open_presets_updates_dlg(1))
 
         # Sleek Studio Top Toolbar (Simple Mode — crisp vector icons, clean groups, zero clutter!)
         stb = QToolBar("Простая панель")
@@ -4862,6 +4880,72 @@ class SpartaMainWindow(QMainWindow):
         dlg.mdlUpdated.connect(lambda p: self._load_mdl(Path(p), preserve_camera=True))
         dlg.exec()
 
+    def _open_bone_rig_paint_dlg(self) -> None:
+        if not self._ensure_mdl_open("Сначала откройте модель .mdl для 3D-кисти привязки к костям"):
+            return
+        assert self.mdl is not None
+        bp_i = max(0, self.cbBodyPart.currentIndex()) if hasattr(self, "cbBodyPart") else 0
+        sm_i = max(0, self.cbSubmodel.currentIndex()) if hasattr(self, "cbSubmodel") else 0
+        dlg = BoneRigPaintDialog(self.mdl, bp_idx=bp_i, sm_idx=sm_i, parent=self)
+        dlg.mdlUpdated.connect(lambda p: self._load_mdl(Path(p), preserve_camera=True))
+        dlg.exec()
+
+    def _open_fastdl_manager_dlg(self) -> None:
+        dlg = FastDlManagerDialog(parent=self)
+        dlg.exec()
+
+    def _open_combat_sim_dlg(self) -> None:
+        dlg = CombatSimulatorDialog(self.mdl, parent=self)
+        dlg.exec()
+
+    def _open_hats_pack_dlg(self) -> None:
+        dlg = HatsPackBuilderDialog(parent=self)
+        dlg.exec()
+
+    def _open_texture_remaster_dlg(self) -> None:
+        if not self._ensure_mdl_open("Сначала откройте модель .mdl для HD-ремастера текстур"):
+            return
+        assert self.mdl is not None
+        t_idx = max(0, min(len(self.mdl.textures) - 1, self.selected_tex_idx)) if self.mdl.textures else 0
+        dlg = TextureRemasterDialog(self.mdl, initial_tex_idx=t_idx, parent=self)
+        dlg.mdlUpdated.connect(lambda p: self._load_mdl(Path(p), preserve_camera=True))
+        dlg.exec()
+
+    def _open_anim_donor_dlg(self) -> None:
+        if not self._ensure_mdl_open("Сначала откройте модель .mdl для переноса или твика анимаций"):
+            return
+        assert self.mdl is not None
+        dlg = AnimDonorTweakerDialog(self.mdl, parent=self)
+        dlg.mdlUpdated.connect(lambda p: self._load_mdl(Path(p), preserve_camera=True))
+        dlg.exec()
+
+    def _open_presets_updates_dlg(self, tab_idx: int = 0) -> None:
+        dlg = PresetsAndUpdatesDialog(initial_tab=tab_idx, parent=self)
+        dlg.presetLaunchRequested.connect(self._launch_community_preset)
+        dlg.exec()
+
+    def _launch_community_preset(self, preset: dict[str, Any]) -> None:
+        tool = str(preset.get("tool_action") or preset.get("tool") or "")
+        mapping = {
+            "animated_glow": "animated_glow",
+            "bsp_seasonal": "bsp_studio",
+            "bsp_studio": "bsp_studio",
+            "texture_remaster": "texture_remaster",
+            "hats_pack": "hats_pack",
+            "fastdl_manager": "fastdl_manager",
+            "combat_sim": "combat_sim",
+            "bone_rig_paint": "bone_rig_paint",
+            "anim_donor": "anim_donor",
+            "cso_adapter": "cso_adapter",
+            "weapon_pack": "weapon_pack",
+            "decal_3d_proj": "decal_3d_proj",
+            "overlay_meshes": "overlay_meshes",
+        }
+        action = mapping.get(tool)
+        if action:
+            self.status.showMessage(f"✨ Загружен пресет «{preset.get('name', '')}» → открываем инструмент...")
+            self._handle_quick_action(action)
+
     def _handle_quick_action(self, key: str) -> None:
         if key == "overlay_meshes":
             self._activate_overlay_mesh_tab()
@@ -4869,6 +4953,20 @@ class SpartaMainWindow(QMainWindow):
             self._open_decal_3d_proj_dlg()
         elif key == "animated_glow":
             self._open_animated_glow_dlg()
+        elif key == "bone_rig_paint":
+            self._open_bone_rig_paint_dlg()
+        elif key == "texture_remaster":
+            self._open_texture_remaster_dlg()
+        elif key == "anim_donor":
+            self._open_anim_donor_dlg()
+        elif key == "combat_sim":
+            self._open_combat_sim_dlg()
+        elif key == "hats_pack":
+            self._open_hats_pack_dlg()
+        elif key == "fastdl_manager":
+            self._open_fastdl_manager_dlg()
+        elif key == "presets_updates":
+            self._open_presets_updates_dlg(0)
         elif key == "weapon_pack":
             self._open_weapon_pack_dlg()
         elif key == "cso_adapter":

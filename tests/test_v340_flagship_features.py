@@ -170,7 +170,7 @@ def _compile_sma_strict(amxxpc: Path, sma_path: Path) -> None:
 
 
 def main() -> None:
-    assert APP_VERSION == "3.4.0", f"Expected APP_VERSION 3.4.0, got {APP_VERSION}"
+    assert APP_VERSION >= "3.4.0", f"Expected APP_VERSION >= 3.4.0, got {APP_VERSION}"
     assets = _locate_cs16_assets()
     tmp = Path(tempfile.mkdtemp(prefix="sparta_v340_e2e_"))
     print(f"[v3.4.0 E2E] Temp dir: {tmp}")
