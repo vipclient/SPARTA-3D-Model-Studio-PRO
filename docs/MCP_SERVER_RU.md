@@ -1,4 +1,4 @@
-# 🤖 Встроенный MCP-сервер SPARTA 3D Model Studio PRO (v3.6.0)
+# 🤖 Встроенный MCP-сервер SPARTA 3D Model Studio PRO (v3.7.0 — 23 инструмента)
 
 **SPARTA 3D Model Studio PRO** содержит встроенный **zero-dependency MCP-сервер (Model Context Protocol, JSON-RPC 2.0 over `stdio`)**, позволяющий подключать Claude Desktop, Cursor, Windsurf, OpenAI Codex CLI, Antigravity и любые другие ИИ-агенты напрямую к движкам студии **без установки сторонних MCP SDK, без Qt-окна и без GPU/OpenGL**.
 
@@ -37,7 +37,7 @@
 
 ---
 
-## Полный список 15 MCP-инструментов (все 5 приоритетов)
+## Полный список 23 MCP-инструментов (все 5 приоритетов)
 
 | # | Инструмент | Приоритет | Что делает |
 |---|---|---|---|
@@ -56,6 +56,14 @@
 | 13 | `bsp_edit_or_reskin` | 5. Карты / FastDL | Расширение спавнов до 32–40, lightmap/ночь/погода/туман, сезонный рескин (Зима/Ночь/Киберпанк), замена баннера/текстуры и упаковка `.res` + ZIP |
 | 14 | `fastdl_audit_and_mirror` | 5. Карты / FastDL | Аудит `cstrike/` и `valve/` на ошибки FastDL и Linux-регистра, сборка инкрементального `.bz2`-зеркала и живой HTTP-тест `sv_downloadurl` |
 | 15 | `server_audit_cstrike` | 5. Карты / FastDL | Ревизор сборки `cstrike/` и `valve/` (битые WAV, `*T.mdl`, `.spr`, лимит `512 precache`) с опциональной авто-починкой |
+| 16 | `bsp_clean_and_rebrand_ads` | 5. Карты / FastDL | Поиск, очистка и замена чужой рекламы на карте `.bsp` на свой бренд/нейтральный фон с авто-зеркалом щитов, чисткой `.txt` и копией `.res` |
+| 17 | `bsp_batch_clean_ads` | 5. Карты / FastDL | Пакетное сканирование, очистка и ребрендинг всей папки `maps/*.bsp` + автоматическая сборка FastDL `.bz2` |
+| 18 | `bsp_overview_radar` | 5. Карты / FastDL | Автогенерация 2D-радара (`overviews/<map>.bmp` 8-bit `#00FF00` + калибровка `.txt`) с возвратом PNG + base64 превью |
+| 19 | `bsp_entities_and_spawns` | 5. Карты / FastDL | Структурированный разбор `LUMP_ENTITIES`, проверка коллизий всех спавнов T/CT (`32×32×72`) и экспорт CSDM `*.spawns.cfg` |
+| 20 | `server_fps_profiler` | 5. Карты / FastDL | Профайлер «FPS и вес сборки» (ТОП-20 пожирателей FPS и трафика FastDL) + опциональная 1-клик авто-оптимизация QEM/WAV |
+| 21 | `bsp_embed_wads` | 5. Карты / FastDL | Поиск и вшивание всех внешних `.wad` текстур внутрь `.bsp` (`-nowadtextures` без перекомпиляции — устраняет `Couldn't open *.wad`) |
+| 22 | `maps_preflight_audit` | 5. Карты / FastDL | Pre-Flight аудит всех карт `maps/*.bsp` на краш-риски (`.wad`/модели/6 граней неба/Linux регистр/спавны) + генерация `.res` и `mapcycle.txt` |
+| 23 | `mdl_geometry_hitbox_doctor` | 1. Анализ `.mdl` | Диагностика и бинарное лечение посадки на пол (`Z = -36.5 / 0.0`) и точная подгонка хитбоксов по реальным вершинам костей |
 
 ---
 

@@ -55,7 +55,7 @@ class McpAndHl1Dialog(QDialog):
         lay.setSpacing(10)
 
         self.tabs = QTabWidget()
-        self.tabs.addTab(self._build_mcp_tab(), "🤖 MCP-сервер (15 инструментов)")
+        self.tabs.addTab(self._build_mcp_tab(), f"🤖 MCP-сервер ({len(MCP_TOOLS)} инструментов)")
         self.tabs.addTab(self._build_hl1_tab(), "☢️ Half-Life 1 и CS 1.6")
         self.tabs.setCurrentIndex(max(0, min(1, int(initial_tab))))
         lay.addWidget(self.tabs, 1)
@@ -115,7 +115,7 @@ class McpAndHl1Dialog(QDialog):
         self.txtMcpConfig.setStyleSheet("font-family: Consolas, 'Courier New', monospace; font-size: 12px;")
         cfg_lay.addWidget(self.txtMcpConfig)
 
-        self.lblMcpStatus = QLabel("Статус: готов к запуску (--mcp · 15 инструментов · JSON-RPC 2.0 stdio)")
+        self.lblMcpStatus = QLabel(f"Статус: готов к запуску (--mcp · {len(MCP_TOOLS)} инструментов · JSON-RPC 2.0 stdio)")
         self.lblMcpStatus.setStyleSheet("color: #93D9A6; font-weight: 600;")
         cfg_lay.addWidget(self.lblMcpStatus)
         lay.addWidget(cfg_box)
@@ -154,6 +154,14 @@ class McpAndHl1Dialog(QDialog):
             "mdl_attach_accessory": "Бинарный Kitbash аксессуара (.mdl) на кость игрока (шапка/крылья/bodygroup)",
             "bsp_inspect_and_deps": "Анализ карты .bsp v30: спавны, небо, текстуры, все зависимости и отсутствующие файлы",
             "bsp_edit_or_reskin": "Спавны 32–40, свет/ночь/погода, сезонный рескин Зима/Ночь, замена баннера и .res ZIP",
+            "bsp_clean_and_rebrand_ads": "Автопоиск и очистка чужой рекламы с .bsp + вставка своих баннеров (с авто-зеркалом X!)",
+            "bsp_batch_clean_ads": "Пакетная очистка и ребрендинг всей папки карт maps/*.bsp + FastDL .bz2 зеркало",
+            "bsp_overview_radar": "Автогенератор 2D-радара overviews/<map>.bmp + .txt из 3D-геометрии .bsp",
+            "bsp_entities_and_spawns": "Инспектор Entities карты .bsp и проверка коллизий спавнов + экспорт CSDM",
+            "server_fps_profiler": "Профайлер «FPS и вес сборки» cstrike/ (ТОП-20 + 1-клик оптимизация QEM/WAV)",
+            "bsp_embed_wads": "Вшивание внешних .wad текстур внутрь .bsp (Анти-краш Couldn't open *.wad)",
+            "maps_preflight_audit": "Pre-Flight аудит всех карт maps/*.bsp (+ генератор .res и mapcycle.txt)",
+            "mdl_geometry_hitbox_doctor": "Доктор посадки на пол (Z=-36.5/0) и честных хитбоксов .mdl (бинарно)",
             "fastdl_audit_and_mirror": "Аудит FastDL и Linux-регистра, сборка .bz2 зеркала и live HTTP-тест sv_downloadurl",
             "server_audit_cstrike": "Ревизор сборки cstrike/ и valve/: битые WAV/*T.mdl/.spr, лимит 512 precache и авто-фикс",
             "hl1_cs16_detect_profile": "Поиск Steam CS 1.6 (cstrike/) и Half-Life 1 (valve/) + классификация .mdl",

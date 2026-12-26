@@ -1,5 +1,33 @@
 # Changelog — SPARTA 3D Model Studio PRO
 
+## [3.7.0] — 2026-12-26 (14 новых и усиленных инструментов для карт, серверов, скинов, HUD и MOTD + 23 MCP-инструмента)
+
+### Добавлено
+1. **1-клик очистка чужой рекламы с `.bsp` и ребрендинг под свой сервер (`core/v36_bsp_ad_cleaner.py`, вкладка 6 `BspStudioDialog`):**
+   - Автодетект чужих баннеров/щитов/логотипов (`0` ложных срабатываний на стоковой `de_dust2.bsp`), точное 3D UV handedness авто-зеркало (`dot(N, cross(S, T)) > 0`) для обратных сторон поворотных призматронов, встроенный генератор баннеров (5 стилей), чистка `LUMP_ENTITIES` и `.txt`, клонирование `.res` и FastDL ZIP.
+2. **Пакетная очистка и ребрендинг всей папки `maps/*.bsp` + FastDL `.bz2` (`core/v37_bsp_suite.py`, `MapToolsProDialog` Tab 0):**
+   - Сканирование десятков карт сразу, единый брендинг всех отмеченных карт и автоматическое сжатие готовых `.bsp/.res/.txt` в FastDL `.bz2`.
+3. **Визуальный редактор Entities `.bsp` («Рентген карты» без Hammer и ripent) (`core/v37_bsp_suite.py`, `MapToolsProDialog` Tab 1):**
+   - Категоризация всех сущностей, поиск, редактирование/клонирование/удаление любых полей, 1-клик удаление `ambient_generic`, защита `worldspawn` и бинарная перезапись `.bsp`.
+4. **Автогенератор 2D-радара (`overviews/<map>.bmp` + `.txt`) (`core/v37_bsp_suite.py`, `MapToolsProDialog` Tab 2):**
+   - Ортографический рендер из 3D-геометрии `.bsp` со срезом крыш, маркерами `T/CT/A/B`, 8-битным BMP (`1024×768`, индекс `255 = #00FF00`) и точным расчётом `ZOOM / ORIGIN / ROTATED / HEIGHT`.
+5. **Редактор спавнов `.bsp` с проверкой коллизий (`32×32×72`) и экспортом/импортом CSDM (`*.spawns.cfg`) (`core/v37_bsp_suite.py`, `MapToolsProDialog` Tab 3).**
+6. **Вшивание внешних `.wad` внутрь `.bsp` («Анти-краш `Couldn't open *.wad`») + экспорт `.bsp` → `.wad` (`core/v37_bsp_wad_sky_preflight.py`, `MapToolsProDialog` Tab 4):**
+   - Пост-компиляционный `-nowadtextures` без Hammer: находит текстуры в `cstrike/` и `valve/*.wad`, вшивает в `LUMP_TEXTURES` с родными 8-битными палитрами и очищает `worldspawn["wad"]`.
+7. **Pre-Flight Аудит всей папки карт `maps/*.bsp` + 1-клик генератор `.res`, `mapcycle.txt` и `maps.ini` (`core/v37_bsp_wad_sky_preflight.py`, `MapToolsProDialog` Tab 5).**
+8. **Профайлер «FPS и вес сборки» (`cstrike/`/`valve/`) + 1-клик авто-оптимизация ТОПа (`core/v37_server_profiler.py`, `ServerFpsProfilerDialog`):**
+   - ТОП-20 пожирателей FPS и трафика FastDL + 1-клик авто-оптимизация `.mdl` (Lossless QEM) и `.wav` (`22050 Hz Mono 16-bit PCM`) с `.bak`.
+9. **Мастер читаемости скинов команд (`ESL / Neon Rim / Анти-невидимка`) (`core/v37_skin_readability.py`, `SkinReadabilityDialog`):**
+   - Оценка видимости в тёмном тоннеле (0–100) и 1-клик Fullbright-контуры команды с защитой лица/рук и превью «До → После».
+10. **Доктор геометрии, посадки на пол (`Z = -36.5 / 0.0`) и честных хитбоксов `.mdl` (`core/v37_mdl_geometry_doctor.py`, `MdlGeometryDoctorDialog`):**
+    - Диагностика проваливающихся/летящих моделей и смещённых/раздутых хитбоксов + 1-клик бинарный сдвиг корневых костей на пол и подгонка хитбоксов строго по реальным вершинам костей с 3D-превью «До → После».
+11. **Визуальный редактор HUD-иконок и Killfeed (`640hud*.spr` + `weapon_*.txt`) (`core/v37_hud_motd_studio.py`, `HudIconEditorDialog`):**
+    - 1-клик рендер силуэта прямо из 3D `.mdl` (авто-вырезка рук `v_*`), сборка `640hud_<weapon>.spr` + `weapon_<weapon>.txt` и точечный патч слотов существующих `640hud*.spr`.
+12. **Конструктор `motd.txt` CS 1.6 с эмулятором и контролем лимита `1536` байт `SVC_MOTD` (`core/v37_hud_motd_studio.py`, `MotdBuilderDialog`).**
+13. **Усиленный Skybox Studio & Бренд-спреи `tempdecal.wad` (`v30_dialogs.py`, `v37_bsp_wad_sky_preflight.py`):**
+    - Инспектор готовых `gfx/env/*.tga`, экспорт `.bmp` для Software, 1-клик установка неба на `.bsp` + `.res` + FastDL `.bz2`; генератор бренд-спреев (4 стиля герба), текст поверх картинки, автоустановка флага **Read-Only** и 1-клик установка в Steam `cstrike/`.
+14. **MCP-сервер расширен с 15 до 23 инструментов** (+8 новых инструментов для очистки рекламы, 2D-радара, Entities/Спавнов, вшивания WAD, Pre-Flight, FPS-профайлера и Доктора геометрии `.mdl`).
+
 ## [3.6.0] — 2026-12-26 (Встроенный MCP-сервер с 15 инструментами для ИИ, Headless CPU 3D-рендер с FOV/анимацией, новый Attribute-Aware Lossless QEM + Direct Binary MDL и поддержка Half-Life 1 valve/)
 
 ### Добавлено

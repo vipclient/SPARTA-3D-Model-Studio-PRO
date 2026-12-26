@@ -687,6 +687,192 @@ def _tool_bsp_edit_or_reskin(args: dict[str, Any]) -> dict[str, Any]:
     return _text_result({"action": "patch_advanced", "result": res})
 
 
+def _tool_bsp_clean_and_rebrand_ads(args: dict[str, Any]) -> dict[str, Any]:
+    from sparta_studio.core.v36_bsp_ad_cleaner import (
+        clean_and_rebrand_bsp,
+        render_server_banner_image,
+        scan_bsp_ads,
+    )
+
+    bsp_path = Path(str(args["bsp_path"])).resolve()
+    action = str(args.get("action", "scan")).strip().lower()
+    if action == "scan":
+        _bsp, rep = scan_bsp_ads(bsp_path)
+        return _text_result({
+            "action": "scan",
+            "map_name": rep.map_name,
+            "total_textures": rep.total_textures,
+            "ad_textures": rep.ad_textures,
+            "neutral_tex_index": rep.neutral_tex_index,
+            "neutral_tex_name": rep.neutral_tex_name,
+            "ad_entities": rep.ad_entities,
+            "rotating_ad_entities_count": len(rep.rotating_ad_entity_indices),
+            "txt_ad_lines": rep.txt_ad_lines,
+            "recommended_out_name": rep.recommended_out_name,
+        })
+
+    out_bsp = Path(str(args.get("out_bsp_path") or bsp_path.with_name(f"{bsp_path.stem}_clean.bsp"))).resolve()
+    b1 = args.get("banner_png_1")
+    b2 = args.get("banner_png_2")
+    lg = args.get("logo_png")
+    style_key = str(args.get("banner_style", "sparta_gold"))
+    if action == "replace_own" and not b1 and args.get("banner_title"):
+        b1 = render_server_banner_image(
+            str(args["banner_title"]),
+            str(args.get("banner_subtitle", "")),
+            512, 256, style_key=style_key, badge_text=str(args.get("banner_badge", "")),
+        )
+        if not b2:
+            t2 = str(args.get("banner_title_2") or args["banner_title"])
+            s2 = str(args.get("banner_subtitle_2") or args.get("banner_subtitle", ""))
+            b2 = render_server_banner_image(t2, s2, 512, 256, style_key=style_key, badge_text=str(args.get("banner_badge", "")))
+        if not lg:
+            lg = render_server_banner_image(str(args["banner_title"]).split()[0][:10], "CS 1.6", 128, 128, style_key=style_key)
+
+    res = clean_and_rebrand_bsp(
+        bsp_path,
+        out_bsp,
+        selected_tex_indices=args.get("selected_tex_indices"),
+        mode="replace_own" if action == "replace_own" else "clean_neutral",
+        banner_image_1=b1,
+        banner_image_2=b2,
+        logo_image=lg,
+        respect_auto_mirror=bool(args.get("respect_auto_mirror", True)),
+        remove_ad_entities=bool(args.get("remove_ad_entities", True)),
+        remove_rotating_billboards=bool(args.get("remove_rotating_billboards", False)),
+        clean_companion_txt=bool(args.get("clean_companion_txt", True)),
+        custom_txt_header=str(args.get("custom_txt_header", "")),
+        copy_companion_res=bool(args.get("copy_companion_res", True)),
+        export_zip_path=args.get("export_zip_path"),
+        create_backup=bool(args.get("create_backup", True)),
+    )
+    return _text_result({"action": action, "result": res})
+
+
+def _tool_bsp_batch_clean_ads(args: dict[str, Any]) -> dict[str, Any]:
+    from sparta_studio.core.v37_bsp_suite import batch_clean_and_rebrand_maps, scan_maps_folder_for_ads
+
+    maps_dir = str(args["maps_dir"])
+    action = str(args.get("action", "scan")).strip().lower()
+    rows = scan_maps_folder_for_ads(maps_dir)
+    if action == "scan":
+        return _text_result({"action": "scan", "maps_count": len(rows), "maps_with_ads": sum(1 for r in rows if r["has_ads"]), "maps": rows})
+    targets = [r["bsp_path"] for r in rows if r["has_ads"]] if bool(args.get("only_with_ads", True)) else [r["bsp_path"] for r in rows]
+    out_dir = str(args.get("out_dir") or (Path(maps_dir).resolve().parent / "maps_rebranded"))
+    res = batch_clean_and_rebrand_maps(
+        targets, out_dir,
+        mode="replace_own" if action == "replace_own" else "clean_neutral",
+        name_suffix=str(args.get("name_suffix", "_clean")),
+        banner_title=str(args.get("banner_title", "")),
+        banner_subtitle=str(args.get("banner_subtitle", "")),
+        banner_style=str(args.get("banner_style", "sparta_gold")),
+        also_build_bz2_fastdl=bool(args.get("also_build_bz2_fastdl", True)),
+    )
+    return _text_result({"action": action, "result": res})
+
+
+def _tool_bsp_overview_radar(args: dict[str, Any]) -> dict[str, Any]:
+    from sparta_studio.core.v37_bsp_suite import generate_bsp_overview_pack
+
+    bsp_p = Path(str(args["bsp_path"])).resolve()
+    out_dir = Path(str(args.get("out_overviews_dir") or (Path(tempfile.gettempdir()) / "sparta_mcp_overviews"))).resolve()
+    res = generate_bsp_overview_pack(
+        bsp_p, out_dir,
+        ceiling_cut_ratio=float(args.get("ceiling_cut_ratio", 0.72)),
+        draw_markers=bool(args.get("draw_markers", True)),
+    )
+    pv_png = out_dir / f"{bsp_p.stem}_preview.png"
+    res.pop("preview_image").save(pv_png, format="PNG")
+    res["preview_png"] = str(pv_png)
+    return _image_and_text_result(res, pv_png, include_image_base64=bool(args.get("include_image_base64", True)))
+
+
+def _tool_bsp_entities_and_spawns(args: dict[str, Any]) -> dict[str, Any]:
+    from sparta_studio.core.v37_bsp_suite import (
+        export_csdm_spawns_cfg,
+        list_bsp_entities_structured,
+        list_bsp_spawns_detailed,
+    )
+
+    bsp_p = str(args["bsp_path"])
+    action = str(args.get("action", "list_entities")).strip().lower()
+    if action == "list_spawns":
+        sp = list_bsp_spawns_detailed(bsp_p)
+        out = {"spawns_count": len(sp), "ok_count": sum(1 for s in sp if s["clearance"]["ok"]), "spawns": sp}
+        if args.get("export_csdm_path"):
+            out["csdm"] = export_csdm_spawns_cfg(sp, str(args["export_csdm_path"]))
+        return _text_result(out)
+    ents = list_bsp_entities_structured(bsp_p)
+    cls_flt = str(args.get("classname_filter", "")).strip().lower()
+    if cls_flt:
+        ents = [e for e in ents if cls_flt in e["classname"].lower()]
+    return _text_result({"entities_count": len(ents), "entities": ents[:200]})
+
+
+def _tool_server_fps_profiler(args: dict[str, Any]) -> dict[str, Any]:
+    from sparta_studio.core.v37_server_profiler import auto_optimize_top_offenders, profile_cstrike_fps_and_weight
+
+    rep = profile_cstrike_fps_and_weight(str(args["mod_dir"]), max_files_per_kind=int(args.get("max_files_per_kind", 400)))
+    if bool(args.get("auto_optimize_top", False)):
+        rep["auto_optimize"] = auto_optimize_top_offenders(rep["top_fps"], max_items=int(args.get("max_optimize", 10)))
+    return _text_result(rep)
+
+
+def _tool_bsp_embed_wads(args: dict[str, Any]) -> dict[str, Any]:
+    from sparta_studio.core.v37_bsp_wad_sky_preflight import embed_external_wads_into_bsp, inspect_bsp_external_wads
+
+    bsp_p = str(args["bsp_path"])
+    action = str(args.get("action", "inspect")).strip().lower()
+    extra = args.get("extra_wad_dirs")
+    if action == "embed":
+        out_p = str(args.get("out_bsp_path") or Path(bsp_p).with_name(f"{Path(bsp_p).stem}_nowad.bsp"))
+        return _text_result(embed_external_wads_into_bsp(bsp_p, out_p, extra_wad_dirs=extra, clear_wad_key=bool(args.get("clear_wad_key", True))))
+    return _text_result(inspect_bsp_external_wads(bsp_p, extra_wad_dirs=extra))
+
+
+def _tool_maps_preflight_audit(args: dict[str, Any]) -> dict[str, Any]:
+    from sparta_studio.core.v37_bsp_wad_sky_preflight import (
+        generate_clean_res_for_maps,
+        preflight_audit_maps_folder,
+        write_mapcycle_and_maps_ini,
+    )
+
+    rep = preflight_audit_maps_folder(str(args["maps_or_cstrike_dir"]), max_maps=int(args.get("max_maps", 200)))
+    if bool(args.get("generate_res", False)):
+        rep["res_generation"] = generate_clean_res_for_maps(rep["maps"], lowercase_linux=True)
+    if args.get("out_mapcycle_dir"):
+        rep["mapcycle_export"] = write_mapcycle_and_maps_ini(rep["maps"], str(args["out_mapcycle_dir"]))
+    return _text_result(rep)
+
+
+def _tool_mdl_geometry_hitbox_doctor(args: dict[str, Any]) -> dict[str, Any]:
+    from sparta_studio.core.v37_mdl_geometry_doctor import (
+        diagnose_mdl_geometry_and_hitboxes,
+        fix_mdl_floor_and_bounds_binary,
+        refit_mdl_hitboxes_to_mesh_binary,
+    )
+
+    mdl_p = str(args["mdl_path"])
+    action = str(args.get("action", "diagnose")).strip().lower()
+    if action == "fix_floor":
+        out_p = str(args.get("out_mdl_path") or Path(mdl_p).with_name(f"{Path(mdl_p).stem}_floor.mdl"))
+        res = fix_mdl_floor_and_bounds_binary(mdl_p, out_p, shift_z=args.get("shift_z"), target_floor_z=args.get("target_floor_z"))
+        res.pop("after_preview", None)
+        return _text_result(res)
+    if action == "refit_hitboxes":
+        out_p = str(args.get("out_mdl_path") or Path(mdl_p).with_name(f"{Path(mdl_p).stem}_hitboxes.mdl"))
+        res = refit_mdl_hitboxes_to_mesh_binary(
+            mdl_p, out_p,
+            padding_units=float(args.get("padding_units", 0.65)),
+            only_problematic=bool(args.get("only_problematic", False)),
+        )
+        res.pop("after_preview", None)
+        return _text_result(res)
+    rep = diagnose_mdl_geometry_and_hitboxes(mdl_p, render_preview=False)
+    rep.pop("preview_image", None)
+    return _text_result(rep)
+
+
 def _tool_fastdl_audit_and_mirror(args: dict[str, Any]) -> dict[str, Any]:
     from sparta_studio.core.v35_fastdl_manager import (
         build_incremental_bz2_mirror,
@@ -1020,6 +1206,108 @@ MCP_TOOLS: list[dict[str, Any]] = [
         "handler": _tool_bsp_edit_or_reskin,
     },
     {
+        "name": "bsp_clean_and_rebrand_ads",
+        "priority": 5,
+        "category_ru": "5. Аудит карт (.bsp), FastDL и сервера",
+        "description": "Auto-detect third-party ads on a GoldSrc BSP v30 map (textures, rotating prismatron billboards with exact 3D UV mirror detection, ad entities, .txt lines) and either erase them to native map wall/snow ('clean_neutral') or replace them with your own server banners/logo ('replace_own') in one pass + rename .txt/.res safely.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "bsp_path": {"type": "string"},
+                "out_bsp_path": {"type": "string", "description": "Output .bsp path under a new safe map name (defaults to <stem>_clean.bsp)."},
+                "action": {"type": "string", "enum": ["scan", "clean_neutral", "replace_own"], "default": "scan"},
+                "selected_tex_indices": {"type": "array", "items": {"type": "integer"}},
+                "banner_png_1": {"type": "string", "description": "Path to your main banner PNG/JPG (side 1)."},
+                "banner_png_2": {"type": "string", "description": "Optional path to second banner PNG/JPG (backface 180° — auto-mirrored!)."},
+                "logo_png": {"type": "string", "description": "Optional path to 1:1 logo PNG/JPG."},
+                "banner_title": {"type": "string", "description": "Auto-generate banner title (no PNG needed)."},
+                "banner_subtitle": {"type": "string", "description": "Auto-generate banner subtitle (IP / Telegram / site)."},
+                "banner_title_2": {"type": "string"},
+                "banner_subtitle_2": {"type": "string"},
+                "banner_style": {"type": "string", "enum": ["sparta_gold", "winter_frost", "cyber_neon", "crimson_pro", "tactical_dark"], "default": "sparta_gold"},
+                "respect_auto_mirror": {"type": "boolean", "default": True},
+                "remove_rotating_billboards": {"type": "boolean", "default": False},
+                "clean_companion_txt": {"type": "boolean", "default": True},
+                "custom_txt_header": {"type": "string"},
+                "export_zip_path": {"type": "string"},
+            },
+            "required": ["bsp_path"],
+        },
+        "handler": _tool_bsp_clean_and_rebrand_ads,
+    },
+    {
+        "name": "bsp_batch_clean_ads",
+        "priority": 5,
+        "category_ru": "5. Аудит карт (.bsp), FastDL и сервера",
+        "description": "Scan an entire maps/ folder for third-party ads across all .bsp maps and batch-clean or rebrand them with unified server banners + optional FastDL .bz2 mirror.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "maps_dir": {"type": "string"},
+                "out_dir": {"type": "string"},
+                "action": {"type": "string", "enum": ["scan", "clean_neutral", "replace_own"], "default": "scan"},
+                "banner_title": {"type": "string"},
+                "banner_subtitle": {"type": "string"},
+                "banner_style": {"type": "string", "default": "sparta_gold"},
+                "name_suffix": {"type": "string", "default": "_clean"},
+                "also_build_bz2_fastdl": {"type": "boolean", "default": True},
+            },
+            "required": ["maps_dir"],
+        },
+        "handler": _tool_bsp_batch_clean_ads,
+    },
+    {
+        "name": "bsp_overview_radar",
+        "priority": 5,
+        "category_ru": "5. Аудит карт (.bsp), FastDL и сервера",
+        "description": "Generate an authentic calibrated CS 1.6 2D radar overview (overviews/<map>.bmp 8-bit indexed + <map>.txt ZOOM/ORIGIN/ROTATED) directly from BSP 3D geometry, returning preview PNG + base64.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "bsp_path": {"type": "string"},
+                "out_overviews_dir": {"type": "string"},
+                "ceiling_cut_ratio": {"type": "number", "default": 0.72},
+                "draw_markers": {"type": "boolean", "default": True},
+                "include_image_base64": {"type": "boolean", "default": True},
+            },
+            "required": ["bsp_path"],
+        },
+        "handler": _tool_bsp_overview_radar,
+    },
+    {
+        "name": "bsp_entities_and_spawns",
+        "priority": 5,
+        "category_ru": "5. Аудит карт (.bsp), FastDL и сервера",
+        "description": "Inspect structured BSP v30 entities (with 3D centers & categories) OR list all T/CT spawns with exact 32x32x72 hull collision check and optional CSDM *.spawns.cfg export.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "bsp_path": {"type": "string"},
+                "action": {"type": "string", "enum": ["list_entities", "list_spawns"], "default": "list_entities"},
+                "classname_filter": {"type": "string"},
+                "export_csdm_path": {"type": "string"},
+            },
+            "required": ["bsp_path"],
+        },
+        "handler": _tool_bsp_entities_and_spawns,
+    },
+    {
+        "name": "server_fps_profiler",
+        "priority": 5,
+        "category_ru": "5. Аудит карт (.bsp), FastDL и сервера",
+        "description": "Profile a cstrike/ or valve/ directory for Top-20 client FPS killers and Top-20 heaviest FastDL files, estimating download time and optionally auto-optimizing heavy MDLs (Lossless QEM) and WAVs.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "mod_dir": {"type": "string"},
+                "max_files_per_kind": {"type": "integer", "default": 400},
+                "auto_optimize_top": {"type": "boolean", "default": False},
+            },
+            "required": ["mod_dir"],
+        },
+        "handler": _tool_server_fps_profiler,
+    },
+    {
         "name": "fastdl_audit_and_mirror",
         "priority": 5,
         "category_ru": "5. Аудит карт (.bsp), FastDL и сервера",
@@ -1067,6 +1355,61 @@ MCP_TOOLS: list[dict[str, Any]] = [
             },
         },
         "handler": _tool_hl1_cs16_detect_profile,
+    },
+    {
+        "name": "bsp_embed_wads",
+        "priority": 5,
+        "category_ru": "5. Аудит карт (.bsp), FastDL и сервера",
+        "description": "Inspect or embed all external .wad textures directly inside a GoldSrc .bsp (post-compile -nowadtextures, eliminates 'Couldn't open *.wad' crashes without Hammer).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "bsp_path": {"type": "string"},
+                "action": {"type": "string", "enum": ["inspect", "embed"], "default": "inspect"},
+                "out_bsp_path": {"type": "string"},
+                "extra_wad_dirs": {"type": "array", "items": {"type": "string"}},
+                "clear_wad_key": {"type": "boolean", "default": True},
+            },
+            "required": ["bsp_path"],
+        },
+        "handler": _tool_bsp_embed_wads,
+    },
+    {
+        "name": "maps_preflight_audit",
+        "priority": 5,
+        "category_ru": "5. Аудит карт (.bsp), FastDL и сервера",
+        "description": "Run a Pre-Flight crash & readiness audit across all maps/*.bsp in a cstrike/ folder (missing .wad/models/sprites/skybox/sound, Linux case, spawns <32), with optional batch .res and mapcycle.txt/maps.ini export.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "maps_or_cstrike_dir": {"type": "string"},
+                "max_maps": {"type": "integer", "default": 200},
+                "generate_res": {"type": "boolean", "default": False},
+                "out_mapcycle_dir": {"type": "string"},
+            },
+            "required": ["maps_or_cstrike_dir"],
+        },
+        "handler": _tool_maps_preflight_audit,
+    },
+    {
+        "name": "mdl_geometry_hitbox_doctor",
+        "priority": 1,
+        "category_ru": "1. Анализ и сравнение .mdl",
+        "description": "Diagnose and binary-fix GoldSrc .mdl floor alignment (CS 1.6 Player Z=-36.5 / w_* Z=0.0) and refit hitboxes tightly to real bone mesh vertices to fix sunken models and hit-registration.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "mdl_path": {"type": "string"},
+                "action": {"type": "string", "enum": ["diagnose", "fix_floor", "refit_hitboxes"], "default": "diagnose"},
+                "out_mdl_path": {"type": "string"},
+                "shift_z": {"type": "number"},
+                "target_floor_z": {"type": "number"},
+                "padding_units": {"type": "number", "default": 0.65},
+                "only_problematic": {"type": "boolean", "default": False},
+            },
+            "required": ["mdl_path"],
+        },
+        "handler": _tool_mdl_geometry_hitbox_doctor,
     },
 ]
 

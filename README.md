@@ -6,11 +6,11 @@
 
 **Единая современная 3D-студия для Counter-Strike 1.6 и Half-Life 1 (GoldSrc) — модели, Lossless QEM, слои свечения и грима, MCP-сервер для ИИ-агентов, спрайты, 3D-карты `.bsp`, FastDL, звуки WAV, паки скинов и плагины AMXX 1.10 в одной программе.**
 
-[![Version](https://img.shields.io/badge/Версия-v3.6.0-E5AE3B?style=for-the-badge)](../../releases/latest)
+[![Version](https://img.shields.io/badge/Версия-v3.7.0-E5AE3B?style=for-the-badge)](../../releases/latest)
 [![Platform](https://img.shields.io/badge/Windows-7%20SP1%20%E2%80%93%2011%20x64-1F6FEB?style=for-the-badge&logo=windows)](../../releases/latest)
 [![Linux](https://img.shields.io/badge/Linux-amd64%20%2F%20arm64-2EA043?style=for-the-badge&logo=linux)](../../releases/latest)
 [![Engine](https://img.shields.io/badge/Engine-GoldSrc%20%2F%20CS%201.6%20%2F%20HL1-B52026?style=for-the-badge)](#полный-список-всех-возможностей-программы)
-[![MCP](https://img.shields.io/badge/MCP%20Server-15%20Tools%20stdio-00B8D9?style=for-the-badge)](docs/MCP_SERVER_RU.md)
+[![MCP](https://img.shields.io/badge/MCP%20Server-23%20Tools%20stdio-00B8D9?style=for-the-badge)](docs/MCP_SERVER_RU.md)
 [![License](https://img.shields.io/badge/License-MIT-6E7681?style=for-the-badge)](LICENSE)
 
 <h3>
@@ -53,22 +53,22 @@
 
 ## 📥 Скачать готовую программу (без установки Python)
 
-Перейдите на страницу **[Releases (v3.6.0)](../../releases/latest)** и выберите удобный вариант:
+Перейдите на страницу **[Releases (v3.7.0)](../../releases/latest)** и выберите удобный вариант:
 
 | Файл | Для кого | Описание |
 |---|---|---|
-| **`SPARTA_3D_Model_Studio_PRO_v3.6.0_Setup_Win7-11_x64.exe`** | Windows 7 SP1 – 11 x64 | Классический установщик с ярлыком на рабочем столе и в меню «Пуск» |
-| **`SPARTA_3D_Model_Studio_PRO_v3.6.0_Win7-11.zip`** | Windows 7 SP1 – 11 x64 | **1 автономный `.exe` файл** внутри ZIP (поддерживает и GUI, и `--mcp`!) |
-| **`SPARTA_3D_Model_Studio_PRO_v3.6.0_Portable_Win7-11_x64.zip`** | Windows 7 SP1 – 11 x64 | Портативная версия (мгновенный старт, хранит настройки рядом с собой) |
-| **`SPARTA_3D_Model_Studio_PRO_v3.6.0_Linux.tar.gz`** | Linux (x86_64 / ARM64) | Linux Edition с установщиком `install_linux.sh`, нативным `mdldec` и MCP-сервером |
+| **`SPARTA_3D_Model_Studio_PRO_v3.7.0_Setup_Win7-11_x64.exe`** | Windows 7 SP1 – 11 x64 | Классический установщик с ярлыком на рабочем столе и в меню «Пуск» |
+| **`SPARTA_3D_Model_Studio_PRO_v3.7.0_Win7-11.zip`** | Windows 7 SP1 – 11 x64 | **1 автономный `.exe` файл** внутри ZIP (поддерживает и GUI, и `--mcp`!) |
+| **`SPARTA_3D_Model_Studio_PRO_v3.7.0_Portable_Win7-11_x64.zip`** | Windows 7 SP1 – 11 x64 | Портативная версия (мгновенный старт, хранит настройки рядом с собой) |
+| **`SPARTA_3D_Model_Studio_PRO_v3.7.0_Linux.tar.gz`** | Linux (x86_64 / ARM64) | Linux Edition с установщиком `install_linux.sh`, нативным `mdldec` и MCP-сервером |
 
 > **Быстрый старт за 30 секунд:** запустите программу → перетащите любой файл `.mdl / .spr / .bsp / .mp3 / .wav / .wad / .glb` (из **CS 1.6 `cstrike/`** или **Half-Life 1 `valve/`**) в окно → выберите нужную задачу справа → сохраните через `Ctrl+S`.
 
 ---
 
-## 🤖 Встроенный MCP-сервер для ИИ-агентов *(NEW v3.6.0)*
+## 🤖 Встроенный MCP-сервер для ИИ-агентов *(23 инструмента в v3.7.0)*
 
-Подключите **SPARTA 3D Model Studio PRO** к **Claude Desktop, Cursor, Windsurf, Codex CLI или Antigravity** — 15 инструментов по протоколу **MCP JSON-RPC 2.0 (`stdio`)** без внешних SDK, без GUI и без GPU!
+Подключите **SPARTA 3D Model Studio PRO** к **Claude Desktop, Cursor, Windsurf, Codex CLI или Antigravity** — **23 инструмента** по протоколу **MCP JSON-RPC 2.0 (`stdio`)** без внешних SDK, без GUI и без GPU!
 
 ```json
 {
@@ -81,11 +81,11 @@
 }
 ```
 
-- **Анализ и валидация `.mdl`:** `mdl_inspect`, `mdl_validate` (`steam_cs16` / `hl1_valve`), `mdl_compare`, `hl1_cs16_detect_profile`.
+- **Анализ, лечение и валидация `.mdl`:** `mdl_inspect`, `mdl_validate` (`steam_cs16` / `hl1_valve`), `mdl_compare`, `mdl_geometry_hitbox_doctor` *(пол Z=-36.5 + честные хитбоксы)*, `hl1_cs16_detect_profile`.
 - **Headless CPU 3D-рендер для ИИ:** `mdl_render` и `mdl_render_sheet` (точный FOV, FPV, любой кадр анимации, кости/хитбоксы, 2×2 ракурсы и сравнение ДО vs ПОСЛЕ — возвращает PNG + base64 прямо агенту!).
 - **Оптимизация полигонов без потерь:** `mdl_optimize_poly` (новый Attribute-Aware QEM + Direct Binary `.mdl`).
 - **Текстуры, свечение и аксессуары:** `mdl_textures_export`, `mdl_texture_remaster_or_replace`, `mdl_overlay_glow_layer`, `mdl_attach_accessory`.
-- **Карты `.bsp`, FastDL и аудит сервера:** `bsp_inspect_and_deps`, `bsp_edit_or_reskin`, `fastdl_audit_and_mirror`, `server_audit_cstrike`.
+- **Карты `.bsp`, реклама, WAD, 2D-радар, спавны, FastDL и сервер:** `bsp_inspect_and_deps`, `bsp_edit_or_reskin`, `bsp_clean_and_rebrand_ads`, `bsp_batch_clean_ads`, `bsp_overview_radar`, `bsp_entities_and_spawns`, `bsp_embed_wads`, `maps_preflight_audit`, `server_fps_profiler`, `fastdl_audit_and_mirror`, `server_audit_cstrike`.
 
 👉 Подробная документация и запуск из Python (`python -m sparta_studio.mcp_server`): **[docs/MCP_SERVER_RU.md](docs/MCP_SERVER_RU.md)**
 
@@ -96,11 +96,81 @@
 <table>
   <tr>
     <td width="50%" align="center">
-      <b>🤖 Встроенный MCP-сервер (15 инструментов + живой stdio тест) (NEW v3.6.0)</b><br /><br />
+      <b>🧹 1-клик очистка чужой рекламы с .bsp и вставка своего бренда + Авто-зеркало (NEW v3.7.0)</b><br /><br />
+      <img src="docs/screenshots_v360/v36_05_bsp_ad_cleaner.png" alt="Очистка рекламы и ребрендинг карты BSP" />
+    </td>
+    <td width="50%" align="center">
+      <b>📦 Пакетная очистка всей папки карт maps/*.bsp + FastDL .bz2 (NEW v3.7.0)</b><br /><br />
+      <img src="docs/screenshots_v370/v37_01_batch_map_ads.png" alt="Пакетная очистка карт maps/" />
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <b>🗺️ Автогенератор 2D-радара overviews/&lt;map&gt;.bmp + .txt за 1 сек (NEW v3.7.0)</b><br /><br />
+      <img src="docs/screenshots_v370/v37_03_bsp_2d_radar.png" alt="Автогенератор 2D-радара карты" />
+    </td>
+    <td width="50%" align="center">
+      <b>🔬 Визуальный редактор Entities .bsp («Рентген карты» без Hammer/ripent) (NEW v3.7.0)</b><br /><br />
+      <img src="docs/screenshots_v370/v37_02_bsp_entity_xray.png" alt="Редактор Entities карты BSP" />
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <b>🎯 Редактор спавнов с проверкой коллизий (32×32×72) и CSDM (NEW v3.7.0)</b><br /><br />
+      <img src="docs/screenshots_v370/v37_04_spawns_csdm.png" alt="Редактор спавнов и CSDM" />
+    </td>
+    <td width="50%" align="center">
+      <b>📦 Вшивание внешних .wad внутрь .bsp (Анти-краш Couldn't open *.wad) (NEW v3.7.0)</b><br /><br />
+      <img src="docs/screenshots_v370/v37_09_wad_embed_bsp.png" alt="Вшивание внешних WAD в BSP" />
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <b>✅ Pre-Flight аудит всех карт maps/*.bsp + .res и mapcycle.txt (NEW v3.7.0)</b><br /><br />
+      <img src="docs/screenshots_v370/v37_10_preflight_maps.png" alt="Pre-Flight аудит карт сервера" />
+    </td>
+    <td width="50%" align="center">
+      <b>📊 Профайлер «FPS и вес сборки» (ТОП-20 + 1-клик оптимизация QEM/WAV) (NEW v3.7.0)</b><br /><br />
+      <img src="docs/screenshots_v370/v37_05_fps_profiler.png" alt="Профайлер FPS и веса сборки" />
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <b>👕 Мастер читаемости скинов команд (Тест в тёмном тоннеле До → После) (NEW v3.7.0)</b><br /><br />
+      <img src="docs/screenshots_v370/v37_06_skin_readability.png" alt="Мастер читаемости скинов команд" />
+    </td>
+    <td width="50%" align="center">
+      <b>🩺 Доктор посадки на пол (Z=-36.5) и честных хитбоксов .mdl (NEW v3.7.0)</b><br /><br />
+      <img src="docs/screenshots_v370/v37_11_mdl_geometry_doctor.png" alt="Доктор посадки на пол и хитбоксов MDL" />
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <b>🔫 Редактор HUD-иконок 640hud*.spr + Силуэт прямо из 3D .mdl (NEW v3.7.0)</b><br /><br />
+      <img src="docs/screenshots_v370/v37_07_hud_icon_editor.png" alt="Редактор HUD-иконок и Killfeed" />
+    </td>
+    <td width="50%" align="center">
+      <b>📄 Конструктор motd.txt с эмулятором CS 1.6 и контролем 1536 байт (NEW v3.7.0)</b><br /><br />
+      <img src="docs/screenshots_v370/v37_08_motd_builder.png" alt="Конструктор motd.txt CS 1.6" />
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <b>🌌 Skybox Studio 360° + 1-клик установка на .bsp + .res + FastDL .bz2 (NEW v3.7.0)</b><br /><br />
+      <img src="docs/screenshots_v370/v37_13_skybox_apply_bsp.png" alt="Skybox Studio установка на BSP" />
+    </td>
+    <td width="50%" align="center">
+      <b>🛡 Конструктор бренд-спреев tempdecal.wad + Read-Only + Steam (NEW v3.7.0)</b><br /><br />
+      <img src="docs/screenshots_v370/v37_12_brand_spray_ro.png" alt="Бренд-спреи tempdecal.wad Read-Only" />
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <b>🤖 Встроенный MCP-сервер (23 инструмента + живой stdio тест) (v3.6–v3.7)</b><br /><br />
       <img src="docs/screenshots_v360/v36_01_mcp_server_dialog.png" alt="Встроенный MCP-сервер SPARTA Studio" />
     </td>
     <td width="50%" align="center">
-      <b>🖼 Headless CPU 3D-рендер для ИИ (HL1 Barney, CS 1.6 FPV, Hitboxes, Lossless QEM) (NEW v3.6.0)</b><br /><br />
+      <b>🖼 Headless CPU 3D-рендер для ИИ (HL1 Barney, CS 1.6 FPV, Hitboxes, Lossless QEM) (v3.6.0)</b><br /><br />
       <img src="docs/screenshots_v360/v36_02_headless_render_showcase.png" alt="Headless 3D-рендер для ИИ-агентов" />
     </td>
   </tr>
@@ -257,7 +327,22 @@
 
 ## 🚀 Полный список всех возможностей программы
 
-### 🎭 1. Многослойные меши, 3D-Проекция PNG и «Живая плазма» *(NEW v3.1 – v3.4)*
+### 🗺️ 0. Комбайн карт CS 1.6, Очистка рекламы, 2D-Радар, Вшить .wad, Pre-Flight, FPS-Профайлер, HUD и MOTD *(NEW v3.7.0)*
+- **🧹 Очистка чужой рекламы с `.bsp` и ребрендинг под свой сервер (1 карта и вся папка `maps/*.bsp`):**
+  - Умный автопоиск чужих баннеров/логотипов/поворотных щитов (`0` ложных срабатываний на стоковой `de_dust2.bsp`), точное математическое авто-зеркало обратной стороны щитов (`dot(N, cross(S, T)) > 0`), встроенный генератор фирменных баннеров (5 стилей), чистка `LUMP_ENTITIES` и `.txt`, копирование `.res` и автоматическая упаковка FastDL `.bz2`.
+- **📦 Вшивание внешних `.wad` внутрь `.bsp` («Анти-краш `Couldn't open *.wad`»):** эффект `-nowadtextures` без перекомпиляции — подтягивает текстуры из внешних `.wad` (`cstrike/` и `valve/halflife.wad`), вшивает с родной палитрой в `LUMP_TEXTURES`, очищает `worldspawn["wad"]` + умеет выгрузить текстуры карты в `.wad`.
+- **🔬 Визуальный редактор Entities `.bsp` («Рентген карты» без Hammer и ripent):** 8 категорий, поиск, редактирование/клонирование/удаление любых ключей и сущностей, 1-клик отключение музыки `ambient_generic` и прямая бинарная запись `.bsp`.
+- **🗺️ Автогенератор 2D-радара (`overviews/<map>.bmp` + `.txt`) за 1 секунду:** ортографический рендер из 3D-геометрии `.bsp` со срезом крыш, метками `T/CT/A/B`, строгим 8-битным BMP (`1024×768`, индекс `255 = #00FF00`) и готовой калибровкой `ZOOM / ORIGIN / ROTATED / HEIGHT`.
+- **🎯 Редактор спавнов `.bsp` + CSDM (`*.spawns.cfg`):** проверка каждой точки T/CT по реальному BSP-дереву коллизий (`32×32×72`), добавление/редактирование/сохранение в `.bsp` и экспорт/импорт DeathMatch-спавнов CSDM.
+- **✅ Pre-Flight Аудит всей папки `maps/*.bsp` перед заливкой на сервер:** проверка всех зависимостей (`.wad`, модели, спрайты, звуки, 6 граней неба), заглавных букв Linux, спавнов `<32`, `.res` → 1-клик генератор Linux-чистых `.res` + `mapcycle.txt` и `maps.ini` без краш-карт.
+- **📊 Профайлер «FPS и вес сборки» (`cstrike/` и `valve/`):** ТОП-20 пожирателей FPS и трафика FastDL + 1-клик авто-оптимизация без потерь (Lossless QEM для `.mdl` + `22050 Hz Mono` для `.wav` с `.bak`).
+- **👕 Мастер читаемости скинов команд (`ESL / Neon Rim / Анти-невидимка`):** оценка видимости в тёмном тоннеле (0–100) + 1-клик Fullbright-контуры команды с защитой лица/рук и превью «До → После».
+- **🩺 Доктор геометрии, посадки на пол (`Z = -36.5 / 0.0`) и честных хитбоксов `.mdl`:** чинит проваливающиеся в пол модели и «не регает» — 1-клик бинарный сдвиг корневых костей + подгонка хитбоксов строго по реальным вершинам костей с 3D-превью «До → После».
+- **🔫 Визуальный редактор HUD-иконок и Killfeed (`640hud*.spr` + `weapon_*.txt`):** сетка слотов, 1-клик рендер силуэта прямо из 3D `.mdl` (авто-вырезка рук `v_*`) или PNG, сборка нового пака и точечный патч существующих `640hud*.spr`.
+- **📄 Конструктор `motd.txt` CS 1.6 (контроль лимита `1536` байт `SVC_MOTD`):** 4 шаблона под встроенный браузер CS 1.6, живое превью, счётчик байт UTF-8, минимизатор HTML и генератор веб-редиректа (`<300` байт).
+- **🌌 Усиленный Skybox Studio & 🛡 Бренд-спреи `tempdecal.wad`:** Valve-точный 24-bit TGA + `.bmp`, инспектор `gfx/env/*.tga`, 1-клик установка неба прямо на `.bsp` + `.res` + FastDL `.bz2`; генератор бренд-спреев (4 стиля герба) с автоустановкой флага **Read-Only** и 1-клик установкой в Steam `cstrike/`.
+
+### 🎭 1. Многослойные меши, 3D-Проекция PNG и «Живая плазма» *(v3.1 – v3.4)*
 - **🎯 3D-Проекция PNG прямо по 3D-модели *(NEW v3.4.0)*:** бесшовное наложение готовых PNG/JPG/WEBP (логотипов, рун, шрамов, плазмы) прямо по 3D-поверхности через все швы UV и даже сразу на несколько текстур (4 режима вырезки фона, цилиндрическая обёртка по изгибу, отсечка угла, симметрия на обе стороны, живое 3D-превью, запись в слой `Fullbright/Additive/Masked/Chrome` или прямо на базовую текстуру).
 - **🌊 Анимированное свечение и «Живая плазма» *(NEW v3.4.0)*:** 6 процедурных бесшовных циклов (`Пульсация плазмы`, `Текущая жидкость в обойме`, `Огонь / Лава`, `Неон-сканер`, `RGB-перелив`, `Электрические разряды`) + импорт `GIF / WebP / MP4` → 4–16 кадров `SkinFamilies (pev_skin)` прямо в `.mdl` (остальные текстуры модели остаются в 1 копии!) + 1-клик генератор/компилятор **AMXX 1.10 + ReAPI** и нативные анимированные баннеры `+0..+9` для `.wad` и `.bsp`.
 - **Новые меши поверх существующей модели без изменения базовых текстур:** оригинал остаётся 100% бит-в-бит нетронутым (честные тени карты), а сверху добавляются независимые слои со своими 256-цветными текстурами и флагами:
@@ -375,7 +460,7 @@ python packaging/build_release.py
 SPARTA_3D_Model_Studio_PRO/
 ├── sparta_studio/
 │   ├── main.py                  # Точка входа, --mcp headless режим, авто-выбор Qt/OpenGL
-│   ├── mcp_server.py            # Zero-dependency MCP JSON-RPC 2.0 stdio сервер (15 инструментов)
+│   ├── mcp_server.py            # Zero-dependency MCP JSON-RPC 2.0 stdio сервер (23 инструмента)
 │   ├── app_info.py              # Версия, профили CS 1.6 / Half-Life 1, пути, atomic I/O
 │   ├── theme.py                 # Дизайн-система SPARTA Obsidian + Warm Gold (Dark & Light)
 │   ├── qt_compat.py             # Единый слой совместимости PySide6 (Qt 6) и PySide2 (Qt 5)
@@ -385,6 +470,13 @@ SPARTA_3D_Model_Studio_PRO/
 │   │   ├── qem_attribute_engine.py    # Attribute-Aware Lossless QEM + GL_TRIANGLE_STRIP (v3.6.0)
 │   │   ├── v36_headless_render.py     # Чистый CPU/NumPy Headless 3D-рендерер для ИИ (v3.6.0)
 │   │   ├── v36_hl1_profiles.py        # Детектор и профили Half-Life 1 (valve/) и CS 1.6 (v3.6.0)
+│   │   ├── v36_bsp_ad_cleaner.py      # 1-клик очистка и ребрендинг рекламы .bsp + авто-зеркало (v3.7.0)
+│   │   ├── v37_bsp_suite.py           # Пакет карт, Entities X-Ray, 2D-Радар, Спавны и CSDM (v3.7.0)
+│   │   ├── v37_bsp_wad_sky_preflight.py # Вшить .wad в .bsp, Skybox, Бренд-спрей, Pre-Flight (v3.7.0)
+│   │   ├── v37_mdl_geometry_doctor.py # Доктор посадки на пол (Z=-36.5) и честных хитбоксов .mdl (v3.7.0)
+│   │   ├── v37_server_profiler.py     # Профайлер FPS и веса сборки cstrike/ + авто-оптимизация (v3.7.0)
+│   │   ├── v37_skin_readability.py    # Мастер читаемости скинов команд в темноте (v3.7.0)
+│   │   ├── v37_hud_motd_studio.py     # Редактор HUD-иконок 640hud*.spr и конструктор motd.txt (v3.7.0)
 │   │   ├── v35_bone_rig_paint.py      # 3D-кисть привязки костей + L↔R симметрия + T/A-pose
 │   │   ├── v35_bsp_seasonal_reskin.py # Сезонный рескин карт .bsp и .wad (Зима/Ночь/Хэллоуин)
 │   │   ├── v35_fastdl_manager.py      # Инкрементальное .bz2 зеркало + аудит Linux + HTTP-тест
@@ -403,8 +495,9 @@ SPARTA_3D_Model_Studio_PRO/
 │       ├── v30_dialogs.py             # Подгонка PNG, Kitbash, 3D-BSP + Сезоны, Звуки, Skybox
 │       ├── v34_dialogs.py             # 3D-Проекция PNG, Живая плазма, Оружие под ключ, CSO
 │       ├── v35_dialogs.py             # Кисть костей, FastDL, Симулятор боя, Шапки, HD, Донор, Пресеты
-│       └── v36_dialogs.py             # Диалог MCP-сервера (15 инструментов) и профиля Half-Life 1
-├── tests/                       # Полные E2E-тесты (MCP, QEM, HL1, v3.4/v3.5/v3.6) и OpenGL QA
+│       ├── v36_dialogs.py             # Диалог MCP-сервера (23 инструмента) и профиля Half-Life 1
+│       └── v37_dialogs.py             # Карты PRO (6 вкладок), Профайлер, Скины, HUD, MOTD, Доктор MDL
+├── tests/                       # Полные E2E-тесты (v3.7/v3.6/v3.5/v3.4/MCP/QEM/HL1) и OpenGL QA
 ├── packaging/                   # Скрипт универсальной сборки Win 7–11 + Linux и Inno Setup
 └── docs/                        # Руководство (RU), MCP_SERVER_RU.md, Changelog, скриншоты, лицензии
 ```
@@ -413,7 +506,7 @@ SPARTA_3D_Model_Studio_PRO/
 
 ## 📖 Документация
 
-- 🤖 [Встроенный MCP-сервер для ИИ-агентов (15 инструментов)](docs/MCP_SERVER_RU.md)
+- 🤖 [Встроенный MCP-сервер для ИИ-агентов (23 инструмента)](docs/MCP_SERVER_RU.md)
 - 📘 [Руководство пользователя (RU)](docs/USER_MANUAL_RU.md)
 - 📋 [Полная история обновлений (CHANGELOG)](docs/CHANGELOG.md)
 - 🔧 [Руководство по сборке](docs/BUILD_GUIDE.md)

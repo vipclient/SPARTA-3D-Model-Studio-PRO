@@ -56,6 +56,23 @@ from sparta_studio.core.v35_bsp_seasonal_reskin import (
     reskin_bsp_seasonal_binary,
     reskin_wad3_seasonal,
 )
+from sparta_studio.app_info import discover_tools
+from sparta_studio.core.v37_bsp_wad_sky_preflight import (
+    apply_skybox_to_bsp_and_fastdl,
+    ensure_writable_before_save,
+    inspect_skybox_dir,
+    overlay_text_on_spray,
+    render_brand_spray_image,
+    set_file_readonly,
+    write_goldsrc_tga_24,
+)
+from sparta_studio.core.v36_bsp_ad_cleaner import (
+    BANNER_STYLES,
+    BspAdScanReport,
+    clean_and_rebrand_bsp,
+    render_server_banner_image,
+    scan_bsp_ads,
+)
 from sparta_studio.core.v30_creative_tools import (
     CROSSHAIR_PRESETS,
     SKYBOX_PRESETS,
@@ -656,14 +673,19 @@ class BspMapGLWidget(QOpenGLWidget):
 class BspStudioDialog(QDialog):
     """Features 2 & 4a: 3D CS 1.6 Map Banner/Prop Placer (.bsp -> .ini) + Direct In-Place .bsp Texture Swapper."""
 
-    def __init__(self, initial_bsp: str | None = None, parent=None) -> None:
+    def __init__(self, initial_bsp: str | None = None, initial_tab: int = 0, parent=None) -> None:
         super().__init__(parent)
         self.bsp: BspMapData | None = None
         self.world_mesh: dict[str, Any] | None = None
         self.placements: list[dict[str, Any]] = []
         self._pending_tex_img: Image.Image | None = None
-        self.setWindowTitle("SPARTA BSP Map Studio — Реклама .ini, Щиты, Спавны 32+, Ночь/Зима и .res ZIP (без Hammer)")
-        self.resize(1180, 720)
+        self._ad_scan: BspAdScanReport | None = None
+        self._ad_banner1_img: Image.Image | None = None
+        self._ad_banner2_img: Image.Image | None = None
+        self._ad_logo_img: Image.Image | None = None
+        self._ad_show_all_tex: bool = False
+        self.setWindowTitle("SPARTA BSP Map Studio — Очистка рекламы, Щиты, Спавны 32+, Зима/Ночь и .res ZIP (без Hammer)")
+        self.resize(1200, 740)
 
         lay = QVBoxLayout(self)
         lay.setSpacing(6)
@@ -687,7 +709,7 @@ class BspStudioDialog(QDialog):
         lay.addLayout(top)
 
         self.tabs = QTabWidget()
-        self.tabs.setStyleSheet("QTabBar::tab { font-weight: normal; padding: 6px 14px; }")
+        self.tabs.setStyleSheet("QTabBar::tab { font-weight: normal; padding: 6px 10px; }")
 
         # --- Tab 1: 3D Wall/Floor Placer ---
         t1 = QWidget()
@@ -749,7 +771,7 @@ class BspStudioDialog(QDialog):
         ex_btns.addWidget(bCopyIni); ex_btns.addWidget(bSaveIni)
         side.addLayout(ex_btns)
         l1.addLayout(side, 2)
-        self.tabs.addTab(t1, "📍 3D-расстановщик рекламы")
+        self.tabs.addTab(t1, "📍 3D-реклама (.ini)")
 
         # --- Tab 2: In-Place BSP Texture Replacer ---
         t2 = QWidget()
@@ -802,7 +824,7 @@ class BspStudioDialog(QDialog):
         bAnimBsp.clicked.connect(self._inject_animated_banner_bsp)
         tr_col.addWidget(bAnimBsp)
         l2.addLayout(tr_col, 3)
-        self.tabs.addTab(t2, "🖼 Замена щитов / текстур в .bsp")
+        self.tabs.addTab(t2, "🖼 Замена текстур")
 
         # --- Tab 3 (v3.4.0): Spawns 32+ / Night & Winter Lightmap / Sky & Weather ---
         t3 = QWidget()
@@ -870,7 +892,7 @@ class BspStudioDialog(QDialog):
         bSaveAdvBsp.clicked.connect(self._save_advanced_bsp)
         l3.addWidget(bSaveAdvBsp)
         l3.addStretch(1)
-        self.tabs.addTab(t3, "🌙 Спавны 32+ / Ночь / Погода")
+        self.tabs.addTab(t3, "🌙 Спавны 32+ / Ночь")
 
         # --- Tab 4 (v3.4.0): BSP Dependency Scanner -> maps/<map>.res + FastDL ZIP ---
         t4 = QWidget()
@@ -910,7 +932,7 @@ class BspStudioDialog(QDialog):
         bExportResZip.setMinimumHeight(38)
         bExportResZip.clicked.connect(self._export_res_zip)
         l4.addWidget(bExportResZip)
-        self.tabs.addTab(t4, "📦 Зависимости .res + FastDL ZIP")
+        self.tabs.addTab(t4, "📦 .res + FastDL ZIP")
 
         # --- Tab 5 (v3.5.0): Seasonal Reskin (.bsp + .wad) ---
         t5 = QWidget()
@@ -990,7 +1012,139 @@ class BspStudioDialog(QDialog):
         s5_right.addLayout(pv5, 1)
         s5_cols.addLayout(s5_right, 3)
         l5.addLayout(s5_cols, 1)
-        self.tabs.addTab(t5, "❄️ Сезонный рескин (.bsp / .wad)")
+        self.tabs.addTab(t5, "❄️ Сезонный рескин")
+
+        # --- Tab 6 (v3.6): 1-Click Ad Cleaner & Server Rebrander ---
+        t6 = QWidget()
+        l6 = QVBoxLayout(t6)
+        l6.setSpacing(7)
+        l6.addWidget(_step_banner(
+            "<b>🧹 Автопоиск чужой рекламы на карте и замена на свою (в 1 проход)</b><br>"
+            "Находит рекламные баннеры, логотипы, перекидные призматроны (с <b>авто-зеркалом X</b> обратной стороны!), "
+            "строки в <code>.txt</code> и рекламные entities. Сохраняет под <b>новым именем</b> + копирует <code>.res</code>, чтобы игроков не кикало!"
+        ))
+
+        ad_cols = QHBoxLayout()
+        ad_cols.setSpacing(10)
+
+        # Left: Found Ad Textures + Before/After Preview
+        ad_left = QVBoxLayout()
+        hdr6 = QHBoxLayout()
+        self.lblAdSummary = QLabel("Откройте карту .bsp — реклама найдётся автоматически.")
+        self.lblAdSummary.setWordWrap(True)
+        self.lblAdSummary.setStyleSheet("color: #F0BA49; font-weight: 600;")
+        hdr6.addWidget(self.lblAdSummary, 1)
+        self.btnAdToggleAll = QPushButton("Показать все текстуры")
+        self.btnAdToggleAll.setCheckable(True)
+        self.btnAdToggleAll.toggled.connect(self._toggle_ad_all_textures)
+        hdr6.addWidget(self.btnAdToggleAll)
+        ad_left.addLayout(hdr6)
+
+        self.listAdTex = QListWidget()
+        self.listAdTex.setIconSize(QtCore.QSize(56, 40))
+        self.listAdTex.currentItemChanged.connect(self._update_ad_preview)
+        ad_left.addWidget(self.listAdTex, 1)
+
+        pv6 = QHBoxLayout()
+        self.lblAdOld = QLabel("Чужая реклама (До)")
+        self.lblAdOld.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lblAdOld.setMinimumSize(210, 130)
+        self.lblAdOld.setStyleSheet("background: #10151E; border: 1px solid #2D394D; border-radius: 5px;")
+        self.lblAdNew = QLabel("Замена (После)")
+        self.lblAdNew.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lblAdNew.setMinimumSize(210, 130)
+        self.lblAdNew.setStyleSheet("background: #10151E; border: 1px solid #2D394D; border-radius: 5px;")
+        pv6.addWidget(self.lblAdOld, 1)
+        pv6.addWidget(self.lblAdNew, 1)
+        ad_left.addLayout(pv6)
+        ad_cols.addLayout(ad_left, 5)
+
+        # Right: Mode + Own Banner Generator / PNG Picker + Safety Checkboxes + Run CTA
+        ad_right = QVBoxLayout()
+        gb_mode = QGroupBox("Шаг 1 — Что сделать с найденной рекламой")
+        fm_m = QFormLayout(gb_mode)
+        self.cbAdMode = QComboBox()
+        self.cbAdMode.addItem("🎨 Убрать чужую и вставить СВОЮ рекламу", "replace_own")
+        self.cbAdMode.addItem("🧹 Просто стереть рекламу (залить фоном/стеной карты)", "clean_neutral")
+        self.cbAdMode.currentIndexChanged.connect(self._on_ad_mode_changed)
+        fm_m.addRow("Действие:", self.cbAdMode)
+
+        self.cbAdNeutral = QComboBox()
+        self.cbAdNeutral.currentIndexChanged.connect(self._update_ad_preview)
+        fm_m.addRow("Нейтральный фон:", self.cbAdNeutral)
+        ad_right.addWidget(gb_mode)
+
+        self.gbOwnAd = QGroupBox("Шаг 2 — Своя реклама (генератор без Photoshop или свои PNG)")
+        fm_o = QFormLayout(self.gbOwnAd)
+        self.cbAdSource = QComboBox()
+        self.cbAdSource.addItem("⚡ Сгенерировать баннер прямо здесь (текст + стиль)", "generate")
+        self.cbAdSource.addItem("🖼 Загрузить свои картинки (PNG / JPG)", "png")
+        self.cbAdSource.currentIndexChanged.connect(self._on_ad_mode_changed)
+        fm_o.addRow("Источник:", self.cbAdSource)
+
+        self.edAdTitle1 = QLineEdit("МОЙ СЕРВЕР CS 1.6")
+        self.edAdTitle1.textChanged.connect(self._update_ad_preview)
+        self.edAdSub1 = QLineEdit("IP: 127.0.0.1:27015 · t.me/myserver")
+        self.edAdSub1.textChanged.connect(self._update_ad_preview)
+        self.edAdTitle2 = QLineEdit("VIP БЕСПЛАТНО · /VIP")
+        self.edAdTitle2.setPlaceholderText("2-я сторона перекидных щитов (необязательно)")
+        self.edAdTitle2.textChanged.connect(self._update_ad_preview)
+        self.edAdSub2 = QLineEdit("1000 FPS · БЕЗ ЛАГОВ")
+        self.edAdSub2.textChanged.connect(self._update_ad_preview)
+        self.cbAdStyle = QComboBox()
+        for sk, sv in BANNER_STYLES.items():
+            self.cbAdStyle.addItem(sv["name_ru"], sk)
+        self.cbAdStyle.currentIndexChanged.connect(self._update_ad_preview)
+
+        fm_o.addRow("Заголовок (сторона 1):", self.edAdTitle1)
+        fm_o.addRow("IP / Сайт / TG:", self.edAdSub1)
+        fm_o.addRow("Сторона 2 (щит 180°):", self.edAdTitle2)
+        fm_o.addRow("Подзаголовок 2:", self.edAdSub2)
+        fm_o.addRow("Стиль баннера:", self.cbAdStyle)
+
+        png_row = QHBoxLayout()
+        self.btnAdPng1 = QPushButton("🖼 Баннер #1...")
+        self.btnAdPng1.clicked.connect(lambda: self._pick_ad_png(1))
+        self.btnAdPng2 = QPushButton("🖼 Баннер #2 (180°)...")
+        self.btnAdPng2.clicked.connect(lambda: self._pick_ad_png(2))
+        self.btnAdLogo = QPushButton("🛡 Лого 1:1...")
+        self.btnAdLogo.clicked.connect(lambda: self._pick_ad_png(3))
+        png_row.addWidget(self.btnAdPng1)
+        png_row.addWidget(self.btnAdPng2)
+        png_row.addWidget(self.btnAdLogo)
+        fm_o.addRow("Свои PNG:", png_row)
+        ad_right.addWidget(self.gbOwnAd)
+
+        gb_safe = QGroupBox("Шаг 3 — Безопасность сервера (без киков Map differs)")
+        vl_s = QVBoxLayout(gb_safe)
+        self.chkAdMirror = QCheckBox("⇄ Авто-зеркало обратной стороны щитов (текст читается ровно)")
+        self.chkAdMirror.setChecked(True)
+        self.chkAdMirror.toggled.connect(self._update_ad_preview)
+        self.chkAdTxt = QCheckBox("📝 Почистить рекламу в .txt и скопировать .res под новое имя")
+        self.chkAdTxt.setChecked(True)
+        self.chkAdEnts = QCheckBox("🗑 Удалить рекламные game_text / спрайты (если найдены)")
+        self.chkAdEnts.setChecked(True)
+        self.chkAdKillRot = QCheckBox("🛑 Полностью убрать крутящиеся щиты с карты (удалить планки)")
+        self.chkAdKillRot.setChecked(False)
+        self.chkAdZip = QCheckBox("📦 Сразу упаковать чистую карту + ресурсы в FastDL ZIP")
+        self.chkAdZip.setChecked(False)
+        for ck in (self.chkAdMirror, self.chkAdTxt, self.chkAdEnts, self.chkAdKillRot, self.chkAdZip):
+            vl_s.addWidget(ck)
+        ad_right.addWidget(gb_safe)
+
+        btnRunAdClean = QPushButton("🧹 Очистить / Заменить рекламу и сохранить карту (.bsp)...")
+        btnRunAdClean.setProperty("accent", "sparta")
+        btnRunAdClean.setMinimumHeight(38)
+        btnRunAdClean.clicked.connect(self._run_bsp_ad_cleaner)
+        ad_right.addWidget(btnRunAdClean)
+        ad_right.addStretch(1)
+        ad_cols.addLayout(ad_right, 5)
+        l6.addLayout(ad_cols, 1)
+        self.tabs.addTab(t6, "🧹 Очистка рекламы / Своя")
+
+        if 0 <= int(initial_tab) < self.tabs.count():
+            self.tabs.setCurrentIndex(int(initial_tab))
+        self._on_ad_mode_changed()
 
         lay.addWidget(self.tabs, 1)
 
@@ -1041,6 +1195,7 @@ class BspStudioDialog(QDialog):
             self._populate_tex_list()
             self._refresh_adv_bsp_info()
             self._update_seasonal_preview()
+            self._refresh_ad_cleaner_scan()
             self.lblMapStats.setText(
                 f"Карта: {b.path.name} | Треугольников: {m['total_triangles']} | Текстур: {len(b.textures)} | Спавнов: {len(b.spawn_points)}"
             )
@@ -1393,6 +1548,227 @@ class BspStudioDialog(QDialog):
             wad_in, out_p, theme_key=tk, strength=self.sldSeasonStr.value() / 100.0,
         )
 
+    # --- Tab 6 (v3.6): 1-Click BSP Ad Cleaner & Rebrander ---
+
+    def _on_ad_mode_changed(self) -> None:
+        is_own = str(self.cbAdMode.currentData() or "replace_own") == "replace_own"
+        self.gbOwnAd.setEnabled(is_own)
+        self._update_ad_preview()
+
+    def _toggle_ad_all_textures(self, checked: bool) -> None:
+        self._ad_show_all_tex = bool(checked)
+        self._populate_ad_tex_list()
+
+    def _pick_ad_png(self, slot: int) -> None:
+        titles = {1: "Баннер #1 (основной щит)", 2: "Баннер #2 (обратная сторона 180°)", 3: "Квадратный логотип 1:1"}
+        f, _ = QFileDialog.getOpenFileName(self, titles.get(slot, "Баннер"), "", "Images (*.png *.jpg *.jpeg *.bmp *.tga *.webp)")
+        if not f:
+            return
+        try:
+            im = Image.open(f).convert("RGBA")
+        except Exception as exc:
+            QMessageBox.warning(self, "Ошибка изображения", str(exc))
+            return
+        if slot == 1:
+            self._ad_banner1_img = im
+            self.btnAdPng1.setText(f"✅ {Path(f).name[:14]}")
+        elif slot == 2:
+            self._ad_banner2_img = im
+            self.btnAdPng2.setText(f"✅ {Path(f).name[:14]}")
+        else:
+            self._ad_logo_img = im
+            self.btnAdLogo.setText(f"✅ {Path(f).name[:14]}")
+        self.cbAdSource.setCurrentIndex(1)  # switch to PNG mode automatically
+        self._update_ad_preview()
+
+    def _refresh_ad_cleaner_scan(self) -> None:
+        self._ad_scan = None
+        self.listAdTex.clear()
+        self.cbAdNeutral.clear()
+        if not self.bsp:
+            return
+        try:
+            _, rep = scan_bsp_ads(self.bsp.path)
+            self._ad_scan = rep
+        except Exception as exc:
+            self.lblAdSummary.setText(f"Не удалось просканировать рекламу: {exc}")
+            return
+
+        # Fill neutral texture picker with clean embedded textures
+        ad_set = {c.tex_index for c in rep.ad_textures}
+        for t in self.bsp.textures:
+            if t.rgba is None or t.index in ad_set or is_bsp_texture_protected(t.name):
+                continue
+            self.cbAdNeutral.addItem(f"[{t.index}] {t.name} ({t.width}×{t.height})", t.index)
+        if rep.neutral_tex_index is not None:
+            ni = self.cbAdNeutral.findData(rep.neutral_tex_index)
+            if ni >= 0:
+                self.cbAdNeutral.setCurrentIndex(ni)
+
+        n_ads = len(rep.ad_textures)
+        n_rot = len(rep.rotating_ad_entity_indices)
+        n_txt = len(rep.txt_ad_lines)
+        parts = [f"Найдено рекламных текстур: {n_ads}"]
+        if n_rot:
+            parts.append(f"поворотных щитов/планок: {n_rot}")
+        if n_txt:
+            parts.append(f"строк в .txt: {n_txt}")
+        self.lblAdSummary.setText(" · ".join(parts) + (" — отмечены галочками ниже!" if n_ads else " (нажмите «Показать все текстуры», если баннер скрыт под обычным именем)."))
+        self._populate_ad_tex_list()
+
+    def _populate_ad_tex_list(self) -> None:
+        self.listAdTex.clear()
+        if not self.bsp or not self._ad_scan:
+            return
+        items = self._ad_scan.all_textures if self._ad_show_all_tex else self._ad_scan.ad_textures
+        if not items and not self._ad_show_all_tex:
+            items = self._ad_scan.all_textures
+        for c in items:
+            tags: list[str] = [f"{c.width}×{c.height}", f"{c.faces_count} гр."]
+            if c.auto_mirror_x:
+                tags.append("⇄ Авто-зеркало X")
+            if c.is_square_logo:
+                tags.append("Лого 1:1")
+            if c.is_rotating_billboard:
+                tags.append("Призматрон")
+            it = QListWidgetItem(f"[{c.tex_index}] {c.name}  ({' · '.join(tags)})")
+            it.setData(Qt.ItemDataRole.UserRole, c.tex_index)
+            it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            it.setCheckState(Qt.CheckState.Checked if c.is_likely_ad else Qt.CheckState.Unchecked)
+            t = self.bsp.textures[c.tex_index]
+            if t.rgba is not None:
+                it.setIcon(QIcon(_pil_to_pix(Image.fromarray(t.rgba, mode="RGBA"), 56, 40)))
+            self.listAdTex.addItem(it)
+        if self.listAdTex.count() > 0:
+            self.listAdTex.setCurrentRow(0)
+
+    def _build_own_ad_images(self) -> tuple[Image.Image | None, Image.Image | None, Image.Image | None]:
+        src_mode = str(self.cbAdSource.currentData() or "generate")
+        if src_mode == "png":
+            return self._ad_banner1_img, self._ad_banner2_img, self._ad_logo_img
+        sk = str(self.cbAdStyle.currentData() or "sparta_gold")
+        t1 = self.edAdTitle1.text().strip() or "CS 1.6 SERVER"
+        s1 = self.edAdSub1.text().strip()
+        t2 = self.edAdTitle2.text().strip() or t1
+        s2 = self.edAdSub2.text().strip() or s1
+        im1 = render_server_banner_image(t1, s1, 512, 256, style_key=sk)
+        im2 = render_server_banner_image(t2, s2, 512, 256, style_key=sk)
+        lg = render_server_banner_image(t1.split()[0][:10], "CS 1.6", 128, 128, style_key=sk)
+        return im1, im2, lg
+
+    def _update_ad_preview(self) -> None:
+        if not self.bsp or not self._ad_scan:
+            return
+        cur = self.listAdTex.currentItem()
+        if cur is None:
+            return
+        ti = int(cur.data(Qt.ItemDataRole.UserRole))
+        t = self.bsp.textures[ti]
+        cand = next((c for c in self._ad_scan.all_textures if c.tex_index == ti), None)
+        if t.rgba is not None:
+            self.lblAdOld.setPixmap(_pil_to_pix(Image.fromarray(t.rgba, mode="RGBA"), 220, 125))
+        mode = str(self.cbAdMode.currentData() or "replace_own")
+        if mode == "clean_neutral":
+            n_idx = self.cbAdNeutral.currentData()
+            if n_idx is not None and 0 <= int(n_idx) < len(self.bsp.textures) and self.bsp.textures[int(n_idx)].rgba is not None:
+                im_new = Image.fromarray(self.bsp.textures[int(n_idx)].rgba, mode="RGBA")
+                self.lblAdNew.setPixmap(_pil_to_pix(im_new, 220, 125))
+            return
+        im1, im2, lg = self._build_own_ad_images()
+        if cand and cand.is_square_logo and lg is not None:
+            pv = lg
+        elif cand and cand.auto_mirror_x and (im2 or im1) is not None:
+            pv = im2 or im1
+        else:
+            pv = im1
+        if pv is not None:
+            self.lblAdNew.setPixmap(_pil_to_pix(pv, 220, 125))
+
+    def _run_bsp_ad_cleaner(self) -> None:
+        if not self.bsp or not self._ad_scan:
+            QMessageBox.information(self, "Карта не открыта", "Сначала откройте карту .bsp сверху.")
+            return
+        selected = [
+            int(self.listAdTex.item(i).data(Qt.ItemDataRole.UserRole))
+            for i in range(self.listAdTex.count())
+            if self.listAdTex.item(i).checkState() == Qt.CheckState.Checked
+        ]
+        if not selected and not self.chkAdKillRot.isChecked() and not self.chkAdTxt.isChecked():
+            QMessageBox.information(self, "Ничего не выбрано", "Отметьте галочками хотя бы одну рекламную текстуру слева.")
+            return
+
+        mode = str(self.cbAdMode.currentData() or "replace_own")
+        im1, im2, lg = (self._build_own_ad_images() if mode == "replace_own" else (None, None, None))
+        if mode == "replace_own" and im1 is None and im2 is None and lg is None:
+            QMessageBox.warning(self, "Нет баннера", "Загрузите хотя бы Баннер #1 (PNG/JPG) или переключитесь на генератор баннера.")
+            return
+
+        rec_name = self._ad_scan.recommended_out_name
+        default_out = str(self.bsp.path.with_name(rec_name))
+        out_p, _ = QFileDialog.getSaveFileName(
+            self,
+            "Сохранить чистую карту под НОВЫМ именем (.bsp)",
+            default_out,
+            "GoldSrc BSP (*.bsp)",
+        )
+        if not out_p:
+            return
+        if Path(out_p).name.lower() == self.bsp.path.name.lower():
+            ans = QMessageBox.question(
+                self,
+                "Предупреждение CS 1.6 (Map differs)",
+                "Вы сохраняете карту под ТЕМ ЖЕ именем!\n"
+                "Если игроки уже играли на оригинальной карте, сервер будет кикать их с ошибкой 'Map differs from server'.\n\n"
+                "Рекомендуется сохранить под новым именем (например _clean.bsp). Всё равно продолжить?",
+            )
+            if ans != QMessageBox.StandardButton.Yes:
+                return
+
+        zip_out = str(Path(out_p).with_suffix(".zip")) if self.chkAdZip.isChecked() else None
+        n_idx = self.cbAdNeutral.currentData()
+        txt_hdr = f"*** {self.edAdTitle1.text().strip()} ***" if (mode == "replace_own" and self.edAdTitle1.text().strip()) else ""
+
+        def _done(res: dict[str, Any]) -> None:
+            lines = [
+                f"Карта сохранена: {res['bsp_path']} ({res['file_size_bytes'] // 1024} КБ)",
+                f"Заменено текстур: {res['textures_replaced']} из {res['textures_total']}",
+            ]
+            for d in res.get("replaced_details", []):
+                mir = " (авто-зеркало X)" if d.get("mirrored_x") else ""
+                lines.append(f"  • {d['name']} ({d['size']}) → {d['role']}{mir}")
+            if res.get("entities_removed"):
+                lines.append(f"Удалено рекламных entities: {res['entities_removed']}")
+            if res.get("txt_out_path"):
+                lines.append(f"Очищен .txt: удалено рекламных строк {res['txt_ad_lines_removed']} → {Path(res['txt_out_path']).name}")
+            if res.get("res_out_path"):
+                lines.append(f"Скопирован .res под новое имя: {Path(res['res_out_path']).name}")
+            if res.get("zip_info"):
+                lines.append(f"FastDL ZIP готов: {res['zip_info'].get('zip_path', '')}")
+            QMessageBox.information(self, "Карта очищена от рекламы!", "\n".join(lines))
+
+        _run_async_dlg(
+            self,
+            "Очистка карты от чужой рекламы (пересборка BSP + 4 мипмапа)...",
+            clean_and_rebrand_bsp,
+            _done,
+            "Ошибка очистки BSP",
+            self.bsp.path,
+            out_p,
+            selected_tex_indices=selected,
+            mode=mode,
+            banner_image_1=im1,
+            banner_image_2=im2,
+            logo_image=lg,
+            neutral_tex_index=int(n_idx) if n_idx is not None else None,
+            respect_auto_mirror=self.chkAdMirror.isChecked(),
+            remove_ad_entities=self.chkAdEnts.isChecked(),
+            remove_rotating_billboards=self.chkAdKillRot.isChecked(),
+            clean_companion_txt=self.chkAdTxt.isChecked(),
+            custom_txt_header=txt_hdr,
+            copy_companion_res=self.chkAdTxt.isChecked(),
+            export_zip_path=zip_out,
+        )
+
 
 # ===========================================================================
 # 3. FEATURE 3: SoundStudioDialog (CS 1.6 GoldSrc Sound Studio)
@@ -1657,7 +2033,7 @@ class SprayCreatorDialog(QDialog):
         self._src_img: Image.Image | None = None
         self.setAcceptDrops(True)
         self.setWindowTitle("SPARTA Spray Studio — Конструктор цветных спреев CS 1.6 (tempdecal.wad)")
-        self.resize(760, 520)
+        self.resize(840, 600)
 
         lay = QVBoxLayout(self)
         lay.addWidget(_step_banner(
@@ -1699,7 +2075,33 @@ class SprayCreatorDialog(QDialog):
         self.cbFit.addItem("Заполнить полностью (обрезка краёв)", "cover")
         self.cbFit.currentIndexChanged.connect(self._refresh)
         f.addRow("Подгонка:", self.cbFit)
+
+        self.edSprayOverlay = QLineEdit()
+        self.edSprayOverlay.setPlaceholderText("Необязательно: клантег / IP снизу...")
+        self.edSprayOverlay.textChanged.connect(self._refresh)
+        f.addRow("Текст поверх:", self.edSprayOverlay)
+
+        self.chkReadOnly = QCheckBox("🔒 Поставить «Только чтение» (чтобы CS 1.6 не затёрла)")
+        self.chkReadOnly.setChecked(True)
+        f.addRow(self.chkReadOnly)
         ctl.addWidget(gb)
+
+        gbBrand = QGroupBox("🛡 Создать бренд-спрей клана / сервера (без фотошопа)")
+        fb = QFormLayout(gbBrand)
+        self.cbBrandStyle = QComboBox()
+        self.cbBrandStyle.addItem("🛡 Герб SPARTA (Золото + Красный)", "sparta_shield")
+        self.cbBrandStyle.addItem("⚡ Кибер-Неон (Циан + Фиолет)", "cyber_neon")
+        self.cbBrandStyle.addItem("☢ Токсик-Грин (Яркий зелёный)", "toxic_green")
+        self.cbBrandStyle.addItem("🔥 Алый PRO (Красный + Чёрный)", "crimson_pro")
+        self.edBrandTitle = QLineEdit("SPARTA")
+        self.edBrandSub = QLineEdit("CS 1.6 PUBLIC")
+        bGenBrand = QPushButton("✨ Сгенерировать бренд-спрей")
+        bGenBrand.clicked.connect(self._generate_brand_spray)
+        fb.addRow("Стиль:", self.cbBrandStyle)
+        fb.addRow("Клан / Заголовок:", self.edBrandTitle)
+        fb.addRow("Подпись / IP:", self.edBrandSub)
+        fb.addRow(bGenBrand)
+        ctl.addWidget(gbBrand)
 
         self.lblMeta = QLabel("Размер: авто-подбор под лимит CS 1.6 (≤ 12288 px)")
         self.lblMeta.setWordWrap(True)
@@ -1707,11 +2109,18 @@ class SprayCreatorDialog(QDialog):
         ctl.addWidget(self.lblMeta)
         ctl.addStretch(1)
 
+        save_r = QHBoxLayout()
         bSave = QPushButton("💾 Сохранить tempdecal.wad...")
         bSave.setProperty("accent", "ok")
-        bSave.setMinimumHeight(38)
+        bSave.setMinimumHeight(36)
         bSave.clicked.connect(self._save_wad)
-        ctl.addWidget(bSave)
+        bInstallSteam = QPushButton("🚀 В Steam cstrike/")
+        bInstallSteam.setProperty("accent", "sparta")
+        bInstallSteam.setMinimumHeight(36)
+        bInstallSteam.clicked.connect(self._install_to_steam_cs16)
+        save_r.addWidget(bSave, 2)
+        save_r.addWidget(bInstallSteam, 1)
+        ctl.addLayout(save_r)
 
         bClose = QPushButton("Закрыть")
         bClose.clicked.connect(self.accept)
@@ -1738,12 +2147,27 @@ class SprayCreatorDialog(QDialog):
             self._src_img = im.convert("RGBA").copy()
         self._refresh()
 
+    def _generate_brand_spray(self) -> None:
+        self._src_img = render_brand_spray_image(
+            self.edBrandTitle.text(),
+            self.edBrandSub.text(),
+            style_key=str(self.cbBrandStyle.currentData() or "sparta_shield"),
+        )
+        self.chkMasked.setChecked(True)
+        self.chkAutoBg.setChecked(False)
+        self._refresh()
+
+    def _composed_source_img(self) -> Image.Image:
+        assert self._src_img is not None
+        ov = self.edSprayOverlay.text().strip()
+        return overlay_text_on_spray(self._src_img, ov) if ov else self._src_img
+
     def _refresh(self) -> None:
         if self._src_img is None:
             return
         tmp = Path(tempfile.gettempdir()) / "sparta_spray_prev.wad"
         res = build_tempdecal_wad(
-            self._src_img, tmp,
+            self._composed_source_img(), tmp,
             transparent_masked=self.chkMasked.isChecked(),
             auto_remove_bg=self.chkAutoBg.isChecked(),
             bg_mode=str(self.cbBgMode.currentData() or "auto_corner"),
@@ -1757,27 +2181,50 @@ class SprayCreatorDialog(QDialog):
             f"({res['pixels']} / {res['max_pixels']} px) | Вес: {res['wad_size'] // 1024} КБ"
         )
 
-    def _save_wad(self) -> None:
-        if self._src_img is None:
-            QMessageBox.warning(self, "Спрей CS 1.6", "Сначала выберите картинку или логотип!")
-            return
-        out_p, _ = QFileDialog.getSaveFileName(self, "Сохранить спрей CS 1.6", "tempdecal.wad", "GoldSrc WAD3 (*.wad)")
-        if not out_p:
-            return
+    def _write_spray_target(self, out_p: str | Path) -> dict[str, Any]:
+        ensure_writable_before_save(out_p)
         res = build_tempdecal_wad(
-            self._src_img, out_p,
+            self._composed_source_img(), out_p,
             transparent_masked=self.chkMasked.isChecked(),
             auto_remove_bg=self.chkAutoBg.isChecked(),
             bg_mode=str(self.cbBgMode.currentData() or "auto_corner"),
             fit_mode=str(self.cbFit.currentData() or "contain"),
         )
+        if self.chkReadOnly.isChecked():
+            set_file_readonly(out_p, True)
+        return res
+
+    def _save_wad(self) -> None:
+        if self._src_img is None:
+            QMessageBox.warning(self, "Спрей CS 1.6", "Сначала выберите картинку или сгенерируйте бренд-спрей!")
+            return
+        out_p, _ = QFileDialog.getSaveFileName(self, "Сохранить спрей CS 1.6", "tempdecal.wad", "GoldSrc WAD3 (*.wad)")
+        if not out_p:
+            return
+        res = self._write_spray_target(out_p)
+        ro_note = "Атрибут «Только чтение» установлен автоматически." if self.chkReadOnly.isChecked() else "В свойствах файла рекомендуется включить «Только чтение»."
         QMessageBox.information(
             self, "Спрей tempdecal.wad готов!",
             f"Сохранено: {res['wad_path']}\n"
-            f"Размер: {res['width']}×{res['height']} px ({res['pixels']} / 12288 px)\n\n"
-            "Как установить в CS 1.6:\n"
-            "1. Скопируйте tempdecal.wad в папку cstrike/ (замените старый файл).\n"
-            "2. В свойствах файла поставьте галочку «Только чтение», чтобы игра не перезаписала его!",
+            f"Размер: {res['width']}×{res['height']} px ({res['pixels']} / 12288 px)\n"
+            f"{ro_note}\n\n"
+            "Если в cstrike/ есть файл custom.hpk — удалите его, чтобы CS 1.6 подхватила новый спрей!",
+        )
+
+    def _install_to_steam_cs16(self) -> None:
+        if self._src_img is None:
+            QMessageBox.warning(self, "Спрей CS 1.6", "Сначала выберите картинку или сгенерируйте бренд-спрей!")
+            return
+        cs_dir = discover_tools().get("cs16_dir")
+        if not cs_dir or not Path(cs_dir).is_dir():
+            QMessageBox.warning(self, "Steam CS 1.6 не найден", "Папка Steam cstrike/ не обнаружена — используйте «Сохранить tempdecal.wad...».")
+            return
+        dst = Path(cs_dir) / "tempdecal.wad"
+        res = self._write_spray_target(dst)
+        QMessageBox.information(
+            self, "Спрей установлен в Steam CS 1.6!",
+            f"Установлено: {res['wad_path']}\nРазмер: {res['width']}×{res['height']} px · Read-Only: {'Да' if self.chkReadOnly.isChecked() else 'Нет'}\n"
+            "Не открывайте вкладку смены спрея в настройках CS 1.6 (и при необходимости удалите cstrike/custom.hpk).",
         )
 
 
@@ -2021,29 +2468,42 @@ class SkyboxStudioDialog(QDialog):
         lay.addLayout(f_row)
 
         ctl = QHBoxLayout()
-        bPano = QPushButton("📂 Загрузить 360° панораму (JPG/PNG)...")
+        bPano = QPushButton("📂 360° панорама...")
         bPano.setProperty("accent", "sparta")
         bPano.clicked.connect(self._pick_panorama)
+        bInsp = QPushButton("🔍 Открыть gfx/env/*.tga...")
+        bInsp.clicked.connect(self._inspect_existing_skybox)
         self.edSkyName = QLineEdit("sparta_sunset")
-        self.edSkyName.setMinimumWidth(145)
-        self.edSkyName.setMaximumWidth(185)
+        self.edSkyName.setMinimumWidth(125)
+        self.edSkyName.setMaximumWidth(165)
         self.cbSkyRes = QComboBox()
         self.cbSkyRes.addItem("256×256 (Стандарт CS 1.6)", 256)
-        self.cbSkyRes.addItem("512×512 (HD ReHLDS / OpenGL)", 512)
+        self.cbSkyRes.addItem("512×512 (HD OpenGL)", 512)
         self.cbSkyRes.currentIndexChanged.connect(self._rebuild_faces)
+        self.chkSkyBmp = QCheckBox("+ .bmp")
+        ctl.addWidget(bPano)
+        ctl.addWidget(bInsp)
+        ctl.addWidget(QLabel("Имя:"))
+        ctl.addWidget(self.edSkyName)
+        ctl.addWidget(self.cbSkyRes)
+        ctl.addWidget(self.chkSkyBmp)
+        lay.addLayout(ctl)
+
+        ctl2 = QHBoxLayout()
         bSave = QPushButton("💾 Сохранить 6 файлов .tga (gfx/env/)...")
         bSave.setProperty("accent", "ok")
         bSave.setMinimumHeight(36)
         bSave.clicked.connect(self._save_skybox)
+        bApplyBsp = QPushButton("🗺 Поставить на карту .bsp + .res + FastDL .bz2...")
+        bApplyBsp.setProperty("accent", "sparta")
+        bApplyBsp.setMinimumHeight(36)
+        bApplyBsp.clicked.connect(self._apply_skybox_to_bsp)
         bClose = QPushButton("Закрыть")
         bClose.clicked.connect(self.accept)
-        ctl.addWidget(bPano)
-        ctl.addWidget(QLabel("Имя неба:"))
-        ctl.addWidget(self.edSkyName)
-        ctl.addWidget(self.cbSkyRes)
-        ctl.addWidget(bSave)
-        ctl.addWidget(bClose)
-        lay.addLayout(ctl)
+        ctl2.addWidget(bSave, 1)
+        ctl2.addWidget(bApplyBsp, 1)
+        ctl2.addWidget(bClose)
+        lay.addLayout(ctl2)
 
         self._rebuild_faces()
 
@@ -2075,16 +2535,65 @@ class SkyboxStudioDialog(QDialog):
         im = render_skybox_3d_preview(self._faces, yaw_deg=self.lbl3d.yaw, pitch_deg=self.lbl3d.pitch, width=640, height=280)
         self.lbl3d.setPixmap(_pil_to_pix(im, max(540, self.lbl3d.width() - 6), max(260, self.lbl3d.height() - 6)))
 
+    def _inspect_existing_skybox(self) -> None:
+        start_d = str(Path(discover_tools().get("cs16_dir") or "") / "gfx" / "env")
+        f, _ = QFileDialog.getOpenFileName(self, "Выберите любую грань скайбокса (*ft.tga / *bk.tga)", start_d, "TGA Skybox (*.tga)")
+        if not f:
+            return
+        rep = inspect_skybox_dir(f)
+        if rep["faces"]:
+            self._faces = rep["faces"]
+            self.edSkyName.setText(rep["sky_name"])
+            for fk, lbl in self._face_lbls.items():
+                if fk in self._faces:
+                    lbl.setPixmap(_pil_to_pix(self._faces[fk], 94, 94))
+            self._render_3d()
+        msg = f"Небо: {rep['sky_name']} · Найдено граней: {rep['found_count']}/6\n"
+        if rep["missing"]:
+            msg += f"❌ Отсутствуют: {', '.join(rep['missing'])}\n"
+        if rep["warnings"]:
+            msg += "⚠ Предупреждения:\n- " + "\n- ".join(rep["warnings"])
+        elif not rep["missing"]:
+            msg += "✅ Все 6 граней TGA валидны для CS 1.6 (uncompressed 24/32-bit)!"
+        QMessageBox.information(self, "Проверка скайбокса CS 1.6", msg)
+
     def _save_skybox(self) -> None:
         d = QFileDialog.getExistingDirectory(self, "Папка для сохранения 6 граней неба (cstrike/gfx/env/)")
         if not d:
             return
-        res = save_goldsrc_skybox_tga(self._faces, d, self.edSkyName.text())
+        clean_sky = "".join(c for c in self.edSkyName.text().lower().strip() if c.isalnum() or c in "_-")[:20] or "sparta_sky"
+        for fk, im in self._faces.items():
+            write_goldsrc_tga_24(im, Path(d) / f"{clean_sky}{fk}.tga")
+            if self.chkSkyBmp.isChecked():
+                q = im.convert("RGB").quantize(colors=256, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.FLOYDSTEINBERG)
+                q.save(Path(d) / f"{clean_sky}{fk}.bmp", format="BMP")
         QMessageBox.information(
             self, "Небо CS 1.6 готово!",
-            f"Сохранено 6 бесшовных TGA-файлов в:\n{d}\n\n"
-            f"Чтобы включить на сервере CS 1.6, пропишите в server.cfg / конфиге карты:\n"
-            f"  {res['sv_skyname_cmd']}",
+            f"Сохранено 6 бесшовных 24-bit TGA-файлов{' (+ 6 BMP)' if self.chkSkyBmp.isChecked() else ''} в:\n{d}\n\n"
+            f"Чтобы включить на сервере CS 1.6:\n  sv_skyname {clean_sky}",
+        )
+
+    def _apply_skybox_to_bsp(self) -> None:
+        if len(self._faces) < 6:
+            return
+        bsp_in, _ = QFileDialog.getOpenFileName(self, "Выберите карту .bsp для установки этого неба", discover_tools().get("cs16_maps") or "", "GoldSrc BSP (*.bsp)")
+        if not bsp_in:
+            return
+        clean_sky = "".join(c for c in self.edSkyName.text().lower().strip() if c.isalnum() or c in "_-")[:20] or "sparta_sky"
+        default_out = str(Path(bsp_in).with_name(f"{Path(bsp_in).stem}_{clean_sky}.bsp"))
+        bsp_out, _ = QFileDialog.getSaveFileName(self, "Сохранить карту .bsp с новым небом", default_out, "GoldSrc BSP (*.bsp)")
+        if not bsp_out:
+            return
+        tmp_env = Path(tempfile.gettempdir()) / "sparta_sky_apply"
+        tmp_env.mkdir(parents=True, exist_ok=True)
+        for fk, im in self._faces.items():
+            write_goldsrc_tga_24(im, tmp_env / f"{clean_sky}{fk}.tga")
+        res = apply_skybox_to_bsp_and_fastdl(bsp_in, bsp_out, clean_sky, tmp_env, also_update_res=True, also_build_fastdl_bz2=True)
+        QMessageBox.information(
+            self, "Небо установлено на карту!",
+            f"Карта: {res['bsp_path']}\n"
+            f"Небо (worldspawn skyname): {res['old_skyname'] or '(по умолч.)'} → {res['new_skyname']}\n"
+            f"Скопировано в gfx/env/: {res['tgas_installed']} TGA · Обновлён .res · FastDL .bz2: {res['bz2_files_created']} файлов!",
         )
 
 

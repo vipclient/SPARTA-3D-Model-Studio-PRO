@@ -235,6 +235,14 @@ from sparta_studio.ui.v35_dialogs import (
     TextureRemasterDialog,
 )
 from sparta_studio.ui.v36_dialogs import McpAndHl1Dialog
+from sparta_studio.ui.v37_dialogs import (
+    HudIconEditorDialog,
+    MapToolsProDialog,
+    MdlGeometryDoctorDialog,
+    MotdBuilderDialog,
+    ServerFpsProfilerDialog,
+    SkinReadabilityDialog,
+)
 from sparta_studio.ui.worker import StudioWorker
 
 
@@ -746,6 +754,12 @@ class SpartaMainWindow(QMainWindow):
         act(mTools, "🎨 Конструктор спреев CS 1.6 (tempdecal.wad ≤ 12288 px)...", self._open_spray_creator_dlg)
         mTools.addSeparator()
         act(mTools, "🗺️ Карты .bsp: 3D-расстановка рекламы (.ini) + Замена баннеров...", self._open_bsp_studio_dlg)
+        act(mTools, "🧹 Убрать чужую рекламу с карты .bsp и вставить свою...", lambda: self._open_bsp_studio_dlg(initial_tab=5))
+        act(mTools, "🗺️ Карты PRO: Реклама, Entities, 2D-Радар, Спавны, Вшить .wad, Pre-Flight...", lambda: self._open_map_tools_pro_dlg(0))
+        act(mTools, "📦 Вшить внешние .wad внутрь .bsp (Анти-краш Couldn't open *.wad)...", lambda: self._open_map_tools_pro_dlg(4))
+        act(mTools, "👕 Мастер читаемости скинов команд (ESL / Неон-кант)...", self._open_skin_readability_dlg)
+        act(mTools, "🩺 Доктор посадки на пол (Z=-36.5) и честных хитбоксов .mdl...", self._open_mdl_geom_doctor_dlg)
+        act(mTools, "🔫 Редактор HUD-иконок и Killfeed (640hud*.spr + weapon_*.txt)...", self._open_hud_icon_editor_dlg)
         act(mTools, "🌌 Skybox Studio: генератор и 3D-просмотрщик неба CS 1.6 (.tga)...", self._open_skybox_studio_dlg)
         act(mTools, "🔊 Звуковая студия CS 1.6 (MP3 / WAV → GoldSrc Mono 22kHz WAV)...", self._open_sound_studio_dlg)
         mTools.addSeparator()
@@ -766,10 +780,13 @@ class SpartaMainWindow(QMainWindow):
 
         act(mSrv, "🎩 Конструктор пака шапок / крыльев (1 Precache + ReAPI /hats)...", self._open_hats_pack_dlg)
         act(mSrv, "🌐 Менеджер FastDL (.bz2 зеркало + аудит Linux + тест sv_downloadurl)...", self._open_fastdl_manager_dlg)
-        act(mSrv, "🤖 MCP-сервер для ИИ-агентов (15 инструментов · stdio --mcp)...", lambda: self._open_mcp_hl1_dlg(0))
+        act(mSrv, "🤖 MCP-сервер для ИИ-агентов (23 инструмента · stdio --mcp)...", lambda: self._open_mcp_hl1_dlg(0))
+        act(mSrv, "✅ Pre-Flight аудит всех карт maps/*.bsp (+ .res / mapcycle.txt)...", lambda: self._open_map_tools_pro_dlg(5))
         act(mSrv, "☢️ Профиль игры: Half-Life 1 (valve/) ↔ CS 1.6 (cstrike/)...", lambda: self._open_mcp_hl1_dlg(1))
         act(mSrv, "🔫 Конструктор кастомного оружия «под ключ» (v_/p_/w_ + WAV + HUD + ReAPI)...", self._open_weapon_pack_dlg)
         act(mSrv, "🚀 Полный ревизор сборки cstrike/ (+1-клик авто-починка WAV / *T.mdl / .spr)...", self._open_server_auditor_dlg)
+        act(mSrv, "📊 Профайлер «FPS и вес сборки» (ТОП-20 + авто-оптимизация)...", self._open_fps_profiler_dlg)
+        act(mSrv, "📄 Конструктор motd.txt CS 1.6 (лимит 1536 байт + превью)...", self._open_motd_builder_dlg)
         act(mSrv, "Оптимизация сервера CS 1.6 (папка models/)", self._open_server_opt)
         act(mSrv, "Пакетная обработка (100+ моделей)", self._open_batch_dlg)
         act(mSrv, "Менеджер коллекций (Библиотека)", self._open_library_dlg)
@@ -4879,8 +4896,8 @@ class SpartaMainWindow(QMainWindow):
         finally:
             self.viewport.set_kitbash_accessory(None)
 
-    def _open_bsp_studio_dlg(self, initial_bsp: str | None = None) -> None:
-        dlg = BspStudioDialog(initial_bsp=initial_bsp, parent=self)
+    def _open_bsp_studio_dlg(self, initial_bsp: str | None = None, initial_tab: int = 0) -> None:
+        dlg = BspStudioDialog(initial_bsp=initial_bsp, initial_tab=initial_tab, parent=self)
         dlg.exec()
 
     def _open_sound_studio_dlg(self, initial_audio: str | None = None) -> None:
@@ -5022,6 +5039,32 @@ class SpartaMainWindow(QMainWindow):
         dlg.modelOpenRequested.connect(lambda p: self._load_mdl(Path(p)))
         dlg.exec()
 
+    def _open_map_tools_pro_dlg(self, tab_idx: int = 0) -> None:
+        dlg = MapToolsProDialog(initial_tab=tab_idx, parent=self)
+        dlg.exec()
+
+    def _open_fps_profiler_dlg(self) -> None:
+        dlg = ServerFpsProfilerDialog(parent=self)
+        dlg.exec()
+
+    def _open_skin_readability_dlg(self) -> None:
+        dlg = SkinReadabilityDialog(mdl=self.mdl, parent=self)
+        dlg.mdlUpdated.connect(lambda p: self._load_mdl(Path(p), preserve_camera=True))
+        dlg.exec()
+
+    def _open_hud_icon_editor_dlg(self) -> None:
+        dlg = HudIconEditorDialog(current_mdl=self.mdl, parent=self)
+        dlg.exec()
+
+    def _open_motd_builder_dlg(self) -> None:
+        dlg = MotdBuilderDialog(parent=self)
+        dlg.exec()
+
+    def _open_mdl_geom_doctor_dlg(self) -> None:
+        dlg = MdlGeometryDoctorDialog(mdl=self.mdl, parent=self)
+        dlg.mdlUpdated.connect(lambda p: self._load_mdl(Path(p), preserve_camera=True))
+        dlg.exec()
+
     def _set_validation_profile_key(self, profile_key: str) -> None:
         if hasattr(self, "cbValProfile"):
             idx = self.cbValProfile.findData(profile_key)
@@ -5092,6 +5135,30 @@ class SpartaMainWindow(QMainWindow):
             self._open_spray_creator_dlg()
         elif key == "bsp_studio":
             self._open_bsp_studio_dlg()
+        elif key == "bsp_ad_cleaner":
+            self._open_bsp_studio_dlg(initial_tab=5)
+        elif key == "bsp_batch_ads":
+            self._open_map_tools_pro_dlg(0)
+        elif key == "bsp_entities":
+            self._open_map_tools_pro_dlg(1)
+        elif key == "bsp_overview":
+            self._open_map_tools_pro_dlg(2)
+        elif key == "bsp_spawns_csdm":
+            self._open_map_tools_pro_dlg(3)
+        elif key == "bsp_embed_wads":
+            self._open_map_tools_pro_dlg(4)
+        elif key == "maps_preflight":
+            self._open_map_tools_pro_dlg(5)
+        elif key == "mdl_geom_doctor":
+            self._open_mdl_geom_doctor_dlg()
+        elif key == "fps_profiler":
+            self._open_fps_profiler_dlg()
+        elif key == "skin_readability":
+            self._open_skin_readability_dlg()
+        elif key == "hud_icon_editor":
+            self._open_hud_icon_editor_dlg()
+        elif key == "motd_builder":
+            self._open_motd_builder_dlg()
         elif key == "skybox_studio":
             self._open_skybox_studio_dlg()
         elif key == "sound_studio":

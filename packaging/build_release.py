@@ -28,7 +28,7 @@ BIN_STAGE = PKG_DIR / "_staged_bin"
 CRT_STAGE = PKG_DIR / "_staged_crt"
 ICON_PATH = PKG_DIR / "sparta_studio.ico"
 ICON_PNG_PATH = PKG_DIR / "sparta_studio.png"
-VERSION = "3.6.0"
+VERSION = "3.7.0"
 
 # Prefer Python 3.8 Win7+ venv if available; fall back to current interpreter
 WIN7_PY = ROOT / ".venv_win7" / "Scripts" / "python.exe"
@@ -310,7 +310,15 @@ def build_main_exe(crt_dlls: list[Path]) -> Path:
         "--hidden-import", "sparta_studio.core.qem_attribute_engine",
         "--hidden-import", "sparta_studio.core.v36_headless_render",
         "--hidden-import", "sparta_studio.core.v36_hl1_profiles",
+        "--hidden-import", "sparta_studio.core.v36_bsp_ad_cleaner",
+        "--hidden-import", "sparta_studio.core.v37_bsp_suite",
+        "--hidden-import", "sparta_studio.core.v37_bsp_wad_sky_preflight",
+        "--hidden-import", "sparta_studio.core.v37_mdl_geometry_doctor",
+        "--hidden-import", "sparta_studio.core.v37_server_profiler",
+        "--hidden-import", "sparta_studio.core.v37_skin_readability",
+        "--hidden-import", "sparta_studio.core.v37_hud_motd_studio",
         "--hidden-import", "sparta_studio.ui.v36_dialogs",
+        "--hidden-import", "sparta_studio.ui.v37_dialogs",
     ]
     for ex in PYSIDE2_EXCLUDES:
         cmd.extend(["--exclude-module", ex])
@@ -390,7 +398,15 @@ def build_telegram_onefile_zip(crt_dlls: list[Path]) -> Path:
         "--hidden-import", "sparta_studio.core.qem_attribute_engine",
         "--hidden-import", "sparta_studio.core.v36_headless_render",
         "--hidden-import", "sparta_studio.core.v36_hl1_profiles",
+        "--hidden-import", "sparta_studio.core.v36_bsp_ad_cleaner",
+        "--hidden-import", "sparta_studio.core.v37_bsp_suite",
+        "--hidden-import", "sparta_studio.core.v37_bsp_wad_sky_preflight",
+        "--hidden-import", "sparta_studio.core.v37_mdl_geometry_doctor",
+        "--hidden-import", "sparta_studio.core.v37_server_profiler",
+        "--hidden-import", "sparta_studio.core.v37_skin_readability",
+        "--hidden-import", "sparta_studio.core.v37_hud_motd_studio",
         "--hidden-import", "sparta_studio.ui.v36_dialogs",
+        "--hidden-import", "sparta_studio.ui.v37_dialogs",
     ]
     if (BIN_STAGE / "studiomdl.exe").is_file():
         cmd.extend(["--add-binary", f"{BIN_STAGE / 'studiomdl.exe'};bin"])

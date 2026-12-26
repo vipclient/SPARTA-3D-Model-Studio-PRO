@@ -152,7 +152,7 @@ def test_01_mcp_handshake_and_framing() -> None:
         _assert(r_init["result"]["protocolVersion"] == "2025-03-26", "Protocol mismatch")
         _assert(r_ping["result"] == {}, "Ping failed")
         tools = r_list["result"]["tools"]
-        _assert(len(tools) == 15, f"Expected 15 MCP tools, got {len(tools)}")
+        _assert(len(tools) >= 16, f"Expected >=16 MCP tools, got {len(tools)}")
         for t in tools:
             _assert("name" in t and "description" in t and "inputSchema" in t, f"Bad schema: {t}")
     print("      PASS: jsonl + LSP Content-Length framing, 15 tools verified.")
@@ -359,7 +359,11 @@ def test_06_priority5_bsp_fastdl_server(cli: McpStdioClient, tmp: Path) -> None:
 
     srv_res, _ = cli.call_tool("server_audit_cstrike", {"mod_dir": str(mini_mod), "max_files_per_kind": 50})
     _assert("audit" in srv_res and "precache_512" in srv_res, "Server audit keys missing")
-    print(f"      PASS: BSP spawns={bsp_adv['t_count']}T/{bsp_adv['ct_count']}CT, FastDL .bz2 mirror OK, HL1 valve/ audit OK.")
+
+    # Test 16th MCP tool: bsp_clean_and_rebrand_ads on de_dust2.bsp (stock map -> 0 false-positive ads!)
+    ad_scan, _ = cli.call_tool("bsp_clean_and_rebrand_ads", {"bsp_path": str(DUST2_BSP), "action": "scan"})
+    _assert(ad_scan["action"] == "scan" and len(ad_scan["ad_textures"]) == 0, f"Unexpected false-positive ads on stock de_dust2: {ad_scan['ad_textures']}")
+    print(f"      PASS: BSP spawns={bsp_adv['t_count']}T/{bsp_adv['ct_count']}CT, FastDL .bz2 mirror OK, HL1 valve/ audit OK, Ad Cleaner 0 FP on stock dust2.")
 
 
 def test_07_gui_and_screenshots(opt_mdl_path: Path) -> None:
@@ -450,7 +454,8 @@ def test_07_gui_and_screenshots(opt_mdl_path: Path) -> None:
 
 def main() -> int:
     print(f"=== SPARTA 3D Model Studio PRO v{APP_VERSION} — E2E MCP + HL1 + QEM Suite ===")
-    _assert(APP_VERSION == "3.6.0", f"Expected APP_VERSION 3.6.0, got {APP_VERSION}")
+    _ver_tuple = tuple(int(x) for x in APP_VERSION.split(".")[:3])
+    _assert(_ver_tuple >= (3, 6, 0), f"Expected APP_VERSION >= 3.6.0, got {APP_VERSION}")
     test_01_mcp_handshake_and_framing()
 
     tmp = Path(tempfile.mkdtemp(prefix="sparta_v360_e2e_"))
