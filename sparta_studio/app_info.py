@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 APP_NAME = "SPARTA 3D Model Studio PRO"
-APP_VERSION = "3.5.0"
+APP_VERSION = "3.6.0"
 APP_AUTHOR = "SPARTA"
 APP_PROJECT = "CS-SPARTA.COM"
 APP_ORG = "SPARTA"
@@ -159,11 +159,32 @@ def discover_tools() -> dict[str, str | None]:
         ws / "tools" / "mdldec3" / "mdldec" / "activities.txt",
     ])
 
+    cs16_dir = None
     cs16_models = None
+    cs16_maps = None
+    hl1_valve_dir = None
+    hl1_models = None
+    hl1_maps = None
     if cs16_exe:
-        m = cs16_exe.parent / "cstrike" / "models"
-        if m.is_dir():
-            cs16_models = m
+        hl_root = cs16_exe.parent
+        c_dir = hl_root / "cstrike"
+        if c_dir.is_dir():
+            cs16_dir = c_dir
+            m = c_dir / "models"
+            if m.is_dir():
+                cs16_models = m
+            mp = c_dir / "maps"
+            if mp.is_dir():
+                cs16_maps = mp
+        v_dir = hl_root / "valve"
+        if v_dir.is_dir():
+            hl1_valve_dir = v_dir
+            vm = v_dir / "models"
+            if vm.is_dir():
+                hl1_models = vm
+            vmp = v_dir / "maps"
+            if vmp.is_dir():
+                hl1_maps = vmp
 
     hlmv = _find_first([Path(r"D:\HLMV_standalone\HLMV_standalone\bin\HLMV.exe")]) if not is_linux else None
     hlam = _find_first([Path(r"C:\Program Files (x86)\Half-Life Asset Manager\HLAM.exe")]) if not is_linux else None
@@ -175,7 +196,12 @@ def discover_tools() -> dict[str, str | None]:
         "mdldec_activities": str(mdldec_act) if mdldec_act else None,
         "blender": str(blender) if blender else None,
         "cs16_exe": str(cs16_exe) if cs16_exe else None,
+        "cs16_dir": str(cs16_dir) if cs16_dir else None,
         "cs16_models": str(cs16_models) if cs16_models else None,
+        "cs16_maps": str(cs16_maps) if cs16_maps else None,
+        "hl1_valve_dir": str(hl1_valve_dir) if hl1_valve_dir else None,
+        "hl1_models": str(hl1_models) if hl1_models else None,
+        "hl1_maps": str(hl1_maps) if hl1_maps else None,
         "hlmv": str(hlmv) if hlmv else None,
         "hlam": str(hlam) if hlam else None,
         "wine": wine,
@@ -275,6 +301,7 @@ COMPATIBILITY_PROFILES: dict[str, dict[str, Any]] = {
     "steam_cs16": {
         "name_ru": "Steam CS 1.6 (Основной)",
         "name_en": "Steam CS 1.6 (Primary)",
+        "game_mod": "cstrike",
         "max_verts_per_submodel": 2048,
         "max_tris_per_submodel": 4080,
         "max_bones": 128,
@@ -283,6 +310,25 @@ COMPATIBILITY_PROFILES: dict[str, dict[str, Any]] = {
         "max_submodels_per_part": 32,
         "max_sequences": 256,
         "max_hitboxes": 128,
+        "max_attachments": 4,
+        "max_texture_dim": 512,
+        "max_texture_pixels": 512 * 512,
+        "max_file_bytes_warn": 2 * 1024 * 1024,
+        "max_file_bytes_hard": 8 * 1024 * 1024,
+    },
+    "hl1_valve": {
+        "name_ru": "Half-Life 1 (valve/ · GoldSrc)",
+        "name_en": "Half-Life 1 (valve/ · GoldSrc)",
+        "game_mod": "valve",
+        "allow_unaligned_tex": True,
+        "max_verts_per_submodel": 2048,
+        "max_tris_per_submodel": 4080,
+        "max_bones": 128,
+        "max_textures": 100,
+        "max_bodyparts": 32,
+        "max_submodels_per_part": 32,
+        "max_sequences": 256,
+        "max_hitboxes": 64,
         "max_attachments": 4,
         "max_texture_dim": 512,
         "max_texture_pixels": 512 * 512,

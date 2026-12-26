@@ -492,7 +492,7 @@ class _GpuModelSlot:
         sel_seq = 0
         if mdl.sequences:
             lbl0 = mdl.sequences[0].label.lower()
-            if any(k in lbl0 for k in ("death", "die", "dead")):
+            if any(k in lbl0 for k in ("death", "die", "dead", "dummy")):
                 for s in mdl.sequences:
                     sl = s.label.lower()
                     if any(k in sl for k in ("idle", "stand", "ref_aim", "dummy")) and not any(b in sl for b in ("death", "die", "crouch")):
@@ -1137,6 +1137,9 @@ class GoldSrcGLViewport(QOpenGLWidget):
         for idx, m in enumerate(models, 1):
             off = 0.0 if mode == "ghost_overlay" else span_x * idx
             slot = _GpuModelSlot(m, offset_x=off)
+            if self.primary and 0 <= self.primary.selected_seq < len(m.sequences):
+                slot.selected_seq = self.primary.selected_seq
+                slot.anim_frame = self.primary.anim_frame
             slot.alpha = 0.52 if mode == "ghost_overlay" else 1.0
             if self._gl_ready:
                 self._upload_slot_textures(slot)

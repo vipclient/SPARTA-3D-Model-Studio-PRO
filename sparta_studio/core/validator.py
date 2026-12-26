@@ -45,8 +45,12 @@ class ValidationReport:
 def validate_mdl(mdl: MdlModel, profile_key: str = "steam_cs16") -> ValidationReport:
     """
     Validate a GoldSrc MDL v10 against selected client/compiler compatibility profile.
+    Pass profile_key="auto" to auto-detect Half-Life 1 (valve/) vs Steam CS 1.6 (cstrike/).
     Note: ReHLDS/ReGameDLL never enlarge Steam CS 1.6 client MDL rendering limits!
     """
+    if profile_key == "auto":
+        from sparta_studio.core.v36_hl1_profiles import resolve_profile_for_path
+        profile_key = resolve_profile_for_path(mdl.path, fallback="steam_cs16")
     prof = COMPATIBILITY_PROFILES.get(profile_key, COMPATIBILITY_PROFILES["steam_cs16"])
     findings: list[ValidationFinding] = []
 
@@ -115,7 +119,7 @@ def validate_mdl(mdl: MdlModel, profile_key: str = "steam_cs16") -> ValidationRe
     seen_hashes: dict[str, str] = {}
     dup_count = 0
     for t in mdl.textures:
-        if t.width % 8 != 0 or t.height % 8 != 0:
+        if (not prof.get("allow_unaligned_tex", False)) and (t.width % 8 != 0 or t.height % 8 != 0):
             add("warning", "TEX_ALIGN", f"Текстура '{t.name}' ({t.width}x{t.height}) не кратна 8 px.", fixable=True)
         if max(t.width, t.height) > prof["max_texture_dim"] or (t.width * t.height) > prof["max_texture_pixels"]:
             add(

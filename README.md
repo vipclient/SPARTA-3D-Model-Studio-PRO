@@ -4,16 +4,19 @@
 
 # SPARTA 3D Model Studio PRO
 
-**Единая современная 3D-студия для Counter-Strike 1.6 / GoldSrc — модели, слои свечения и грима, подгонка PNG, спрайты, 3D-карты `.bsp`, звуки WAV, паки скинов и плагины AMXX 1.10 в одной программе.**
+**Единая современная 3D-студия для Counter-Strike 1.6 и Half-Life 1 (GoldSrc) — модели, Lossless QEM, слои свечения и грима, MCP-сервер для ИИ-агентов, спрайты, 3D-карты `.bsp`, FastDL, звуки WAV, паки скинов и плагины AMXX 1.10 в одной программе.**
 
-[![Version](https://img.shields.io/badge/Версия-v3.5.0-E5AE3B?style=for-the-badge)](../../releases/latest)
+[![Version](https://img.shields.io/badge/Версия-v3.6.0-E5AE3B?style=for-the-badge)](../../releases/latest)
 [![Platform](https://img.shields.io/badge/Windows-7%20SP1%20%E2%80%93%2011%20x64-1F6FEB?style=for-the-badge&logo=windows)](../../releases/latest)
 [![Linux](https://img.shields.io/badge/Linux-amd64%20%2F%20arm64-2EA043?style=for-the-badge&logo=linux)](../../releases/latest)
-[![Engine](https://img.shields.io/badge/Engine-GoldSrc%20%2F%20CS%201.6-B52026?style=for-the-badge)](#полный-список-всех-возможностей-программы)
+[![Engine](https://img.shields.io/badge/Engine-GoldSrc%20%2F%20CS%201.6%20%2F%20HL1-B52026?style=for-the-badge)](#полный-список-всех-возможностей-программы)
+[![MCP](https://img.shields.io/badge/MCP%20Server-15%20Tools%20stdio-00B8D9?style=for-the-badge)](docs/MCP_SERVER_RU.md)
 [![License](https://img.shields.io/badge/License-MIT-6E7681?style=for-the-badge)](LICENSE)
 
 <h3>
   <a href="../../releases/latest">📥 Скачать готовую программу (.EXE / Linux)</a>
+  &nbsp;&nbsp;·&nbsp;&nbsp;
+  <a href="#-встроенный-mcp-сервер-для-ии-агентов-new-v360">🤖 MCP для ИИ</a>
   &nbsp;&nbsp;·&nbsp;&nbsp;
   <a href="#галерея-интерфейса">🖼 Скриншоты</a>
   &nbsp;&nbsp;·&nbsp;&nbsp;
@@ -50,16 +53,41 @@
 
 ## 📥 Скачать готовую программу (без установки Python)
 
-Перейдите на страницу **[Releases (v3.5.0)](../../releases/latest)** и выберите удобный вариант:
+Перейдите на страницу **[Releases (v3.6.0)](../../releases/latest)** и выберите удобный вариант:
 
 | Файл | Для кого | Описание |
 |---|---|---|
-| **`SPARTA_3D_Model_Studio_PRO_v3.5.0_Setup_Win7-11_x64.exe`** | Windows 7 SP1 – 11 x64 | Классический установщик с ярлыком на рабочем столе и в меню «Пуск» |
-| **`SPARTA_3D_Model_Studio_PRO_v3.5.0_Win7-11.zip`** | Windows 7 SP1 – 11 x64 | **1 автономный `.exe` файл** внутри ZIP — распаковал и сразу работаешь |
-| **`SPARTA_3D_Model_Studio_PRO_v3.5.0_Portable_Win7-11_x64.zip`** | Windows 7 SP1 – 11 x64 | Портативная версия (мгновенный старт, хранит настройки рядом с собой) |
-| **`SPARTA_3D_Model_Studio_PRO_v3.5.0_Linux.tar.gz`** | Linux (x86_64 / ARM64) | Linux Edition с установщиком `install_linux.sh` и нативным `mdldec` |
+| **`SPARTA_3D_Model_Studio_PRO_v3.6.0_Setup_Win7-11_x64.exe`** | Windows 7 SP1 – 11 x64 | Классический установщик с ярлыком на рабочем столе и в меню «Пуск» |
+| **`SPARTA_3D_Model_Studio_PRO_v3.6.0_Win7-11.zip`** | Windows 7 SP1 – 11 x64 | **1 автономный `.exe` файл** внутри ZIP (поддерживает и GUI, и `--mcp`!) |
+| **`SPARTA_3D_Model_Studio_PRO_v3.6.0_Portable_Win7-11_x64.zip`** | Windows 7 SP1 – 11 x64 | Портативная версия (мгновенный старт, хранит настройки рядом с собой) |
+| **`SPARTA_3D_Model_Studio_PRO_v3.6.0_Linux.tar.gz`** | Linux (x86_64 / ARM64) | Linux Edition с установщиком `install_linux.sh`, нативным `mdldec` и MCP-сервером |
 
-> **Быстрый старт за 30 секунд:** запустите программу → перетащите любой файл `.mdl / .spr / .bsp / .mp3 / .wav / .wad / .glb` в окно (или нажмите **«Пример: Игрок / Оружие»**) → выберите нужную задачу справа → сохраните через `Ctrl+S`.
+> **Быстрый старт за 30 секунд:** запустите программу → перетащите любой файл `.mdl / .spr / .bsp / .mp3 / .wav / .wad / .glb` (из **CS 1.6 `cstrike/`** или **Half-Life 1 `valve/`**) в окно → выберите нужную задачу справа → сохраните через `Ctrl+S`.
+
+---
+
+## 🤖 Встроенный MCP-сервер для ИИ-агентов *(NEW v3.6.0)*
+
+Подключите **SPARTA 3D Model Studio PRO** к **Claude Desktop, Cursor, Windsurf, Codex CLI или Antigravity** — 15 инструментов по протоколу **MCP JSON-RPC 2.0 (`stdio`)** без внешних SDK, без GUI и без GPU!
+
+```json
+{
+  "mcpServers": {
+    "sparta-3d-studio": {
+      "command": "C:\\Program Files\\SPARTA 3D Model Studio PRO\\SPARTA_3D_Model_Studio_PRO.exe",
+      "args": ["--mcp"]
+    }
+  }
+}
+```
+
+- **Анализ и валидация `.mdl`:** `mdl_inspect`, `mdl_validate` (`steam_cs16` / `hl1_valve`), `mdl_compare`, `hl1_cs16_detect_profile`.
+- **Headless CPU 3D-рендер для ИИ:** `mdl_render` и `mdl_render_sheet` (точный FOV, FPV, любой кадр анимации, кости/хитбоксы, 2×2 ракурсы и сравнение ДО vs ПОСЛЕ — возвращает PNG + base64 прямо агенту!).
+- **Оптимизация полигонов без потерь:** `mdl_optimize_poly` (новый Attribute-Aware QEM + Direct Binary `.mdl`).
+- **Текстуры, свечение и аксессуары:** `mdl_textures_export`, `mdl_texture_remaster_or_replace`, `mdl_overlay_glow_layer`, `mdl_attach_accessory`.
+- **Карты `.bsp`, FastDL и аудит сервера:** `bsp_inspect_and_deps`, `bsp_edit_or_reskin`, `fastdl_audit_and_mirror`, `server_audit_cstrike`.
+
+👉 Подробная документация и запуск из Python (`python -m sparta_studio.mcp_server`): **[docs/MCP_SERVER_RU.md](docs/MCP_SERVER_RU.md)**
 
 ---
 
@@ -68,7 +96,27 @@
 <table>
   <tr>
     <td width="50%" align="center">
-      <b>🦴 3D-Кисть привязки костей + Живой тест позы (NEW v3.5.0)</b><br /><br />
+      <b>🤖 Встроенный MCP-сервер (15 инструментов + живой stdio тест) (NEW v3.6.0)</b><br /><br />
+      <img src="docs/screenshots_v360/v36_01_mcp_server_dialog.png" alt="Встроенный MCP-сервер SPARTA Studio" />
+    </td>
+    <td width="50%" align="center">
+      <b>🖼 Headless CPU 3D-рендер для ИИ (HL1 Barney, CS 1.6 FPV, Hitboxes, Lossless QEM) (NEW v3.6.0)</b><br /><br />
+      <img src="docs/screenshots_v360/v36_02_headless_render_showcase.png" alt="Headless 3D-рендер для ИИ-агентов" />
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <b>💎 Новый Attribute-Aware Lossless QEM + 3D-сравнение До / После (NEW v3.6.0)</b><br /><br />
+      <img src="docs/screenshots_v360/v36_03_poly_lossless_qem.png" alt="Оптимизация полигонов без потерь качества" />
+    </td>
+    <td width="50%" align="center">
+      <b>☢️ Поддержка Half-Life 1 (valve/) и CS 1.6 (cstrike/) — профили и автопоиск (NEW v3.6.0)</b><br /><br />
+      <img src="docs/screenshots_v360/v36_04_hl1_valve_profile.png" alt="Поддержка Half-Life 1 valve и CS 1.6" />
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <b>🦴 3D-Кисть привязки костей + Живой тест позы (v3.5.0)</b><br /><br />
       <img src="docs/screenshots_v350/v35_01_bone_rig_paint.png" alt="3D-Кисть привязки костей" />
     </td>
     <td width="50%" align="center">
@@ -241,8 +289,9 @@
 - **WAD3-менеджер:** просмотр `cstrike.wad` / `halflife.wad` / любых `.wad`, распаковка в BMP/PNG/TGA, сборка собственных 4-mip `.wad` и привязка текстуры из WAD прямо к `.mdl`.
 - **Мастер материалов GoldSrc** (`{masked}` / `Chrome` / `Fullbright` / `Additive` / `Flatshade`), изменение размера текстур с оценкой качества **PSNR** и дедупликация дублирующихся текстур.
 
-### ⚡ 4. Оптимизация Poly, Порт 14+ 3D-форматов, Геометрия, Кости и Хитбоксы
-- **Интеллектуальная оптимизация Poly (C++ QEM):** 8 режимов сжатия + генератор **`LOD1 / LOD2 / LOD3`** с жёсткой защитой рук `v_`, UV-швов и стыков костей (0 шипов и дыр на 55-костных игроках).
+### ⚡ 4. Attribute-Aware Lossless QEM (Poly), Half-Life 1 (`valve/`), Порт 14+ 3D-форматов и Хитбоксы *(обновлено в v3.6.0)*
+- **💎 Новый движок оптимизации Poly без потерь качества (`Attribute-Aware QEM + Direct Binary .mdl`) *(NEW v3.6.0)*:** режим по умолчанию **`Авто без потерь качества`**, точный Garland-Heckbert QEM с Link Condition (`0` дыр), защитой лица/глаз (`5×`), рук `v_`, UV-швов и стыков костей (`0` шипов в анимациях), прямой бинарной записью `.mdl` + `GL_TRIANGLE_STRIP` (в 10–25× быстрее, без `studiomdl.exe`!), оценкой качества **`Grade A+ / A`**, генератором **`LOD1 / LOD2 / LOD3`** и 1-клик 3D-сравнением **До / После**.
+- **☢️ Полноценная поддержка Half-Life 1 (`valve/`) *(NEW v3.6.0)*:** автопоиск Steam `valve/` и `cstrike/`, автоопределение NPC/монстров/оружия HL1 (`barney.mdl`, `agrunt.mdl`, `v_crowbar.mdl`) и специальный профиль валидации `Half-Life 1 (valve/ · GoldSrc)` без ложных предупреждений на оригинальных текстурах Valve.
 - **Универсальный импорт/экспорт 14+ форматов и Мастер порта CS:GO / Sketchfab:** `MDL`, `SMD`, `QC`, `GLB`, `GLTF`, `FBX`, `OBJ`, `STL`, `DAE (COLLADA)`, `PLY`, `PNG`, `BMP`, `TGA`, `JPG`, `WebP` с автоматическим запеканием PBR-материалов в 256 цветов GoldSrc.
 - **Редактор 3D-геометрии:** создание 5 примитивов с нуля (`Куб`, `Сфера`, `Цилиндр`, `Конус`, `Плоскость`), живые 3D-трансформации (сдвиг, поворот, масштаб, зеркало X/Y/Z, центрирование XY, укладка на пол `Z=0`, точное измерение размеров) и **10 операций топологии** (`Extrude`, `Bevel`, `Subdivide`, `Smooth`, `Merge Verts`, `Symmetry X`, `Fill Holes`, `Fix Damaged`, `Duplicate`, `Delete Mat`).
 - **Скелет, Хитбоксы, Attachments и Таймлайн анимаций:**
@@ -325,13 +374,17 @@ python packaging/build_release.py
 ```text
 SPARTA_3D_Model_Studio_PRO/
 ├── sparta_studio/
-│   ├── main.py                  # Точка входа, авто-выбор Qt/OpenGL и crash-handler
-│   ├── app_info.py              # Версия, пути, atomic I/O, поиск инструментов
+│   ├── main.py                  # Точка входа, --mcp headless режим, авто-выбор Qt/OpenGL
+│   ├── mcp_server.py            # Zero-dependency MCP JSON-RPC 2.0 stdio сервер (15 инструментов)
+│   ├── app_info.py              # Версия, профили CS 1.6 / Half-Life 1, пути, atomic I/O
 │   ├── theme.py                 # Дизайн-система SPARTA Obsidian + Warm Gold (Dark & Light)
 │   ├── qt_compat.py             # Единый слой совместимости PySide6 (Qt 6) и PySide2 (Qt 5)
 │   ├── i18n.py                  # Локализация RU / EN
 │   ├── core/                    # Движки ядра (без зависимости от GUI)
-│   │   ├── mdl_v10.py           # Парсер/патчер GoldSrc StudioMDL v10 + RLE-анимации
+│   │   ├── mdl_v10.py                 # Парсер/патчер GoldSrc StudioMDL v10 + RLE-анимации
+│   │   ├── qem_attribute_engine.py    # Attribute-Aware Lossless QEM + GL_TRIANGLE_STRIP (v3.6.0)
+│   │   ├── v36_headless_render.py     # Чистый CPU/NumPy Headless 3D-рендерер для ИИ (v3.6.0)
+│   │   ├── v36_hl1_profiles.py        # Детектор и профили Half-Life 1 (valve/) и CS 1.6 (v3.6.0)
 │   │   ├── v35_bone_rig_paint.py      # 3D-кисть привязки костей + L↔R симметрия + T/A-pose
 │   │   ├── v35_bsp_seasonal_reskin.py # Сезонный рескин карт .bsp и .wad (Зима/Ночь/Хэллоуин)
 │   │   ├── v35_fastdl_manager.py      # Инкрементальное .bz2 зеркало + аудит Linux + HTTP-тест
@@ -349,16 +402,18 @@ SPARTA_3D_Model_Studio_PRO/
 │       ├── dialogs.py                 # Студии спрайтов, паков, WAD3, палитр, UV, AMXX
 │       ├── v30_dialogs.py             # Подгонка PNG, Kitbash, 3D-BSP + Сезоны, Звуки, Skybox
 │       ├── v34_dialogs.py             # 3D-Проекция PNG, Живая плазма, Оружие под ключ, CSO
-│       └── v35_dialogs.py             # Кисть костей, FastDL, Симулятор боя, Шапки, HD, Донор, Пресеты
-├── tests/                       # Полные E2E-тесты и нагрузочный OpenGL QA
+│       ├── v35_dialogs.py             # Кисть костей, FastDL, Симулятор боя, Шапки, HD, Донор, Пресеты
+│       └── v36_dialogs.py             # Диалог MCP-сервера (15 инструментов) и профиля Half-Life 1
+├── tests/                       # Полные E2E-тесты (MCP, QEM, HL1, v3.4/v3.5/v3.6) и OpenGL QA
 ├── packaging/                   # Скрипт универсальной сборки Win 7–11 + Linux и Inno Setup
-└── docs/                        # Руководство (RU), Changelog, скриншоты, лицензии
+└── docs/                        # Руководство (RU), MCP_SERVER_RU.md, Changelog, скриншоты, лицензии
 ```
 
 ---
 
 ## 📖 Документация
 
+- 🤖 [Встроенный MCP-сервер для ИИ-агентов (15 инструментов)](docs/MCP_SERVER_RU.md)
 - 📘 [Руководство пользователя (RU)](docs/USER_MANUAL_RU.md)
 - 📋 [Полная история обновлений (CHANGELOG)](docs/CHANGELOG.md)
 - 🔧 [Руководство по сборке](docs/BUILD_GUIDE.md)

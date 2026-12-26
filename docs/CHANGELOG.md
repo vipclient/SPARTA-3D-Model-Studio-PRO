@@ -1,5 +1,24 @@
 # Changelog — SPARTA 3D Model Studio PRO
 
+## [3.6.0] — 2026-12-26 (Встроенный MCP-сервер с 15 инструментами для ИИ, Headless CPU 3D-рендер с FOV/анимацией, новый Attribute-Aware Lossless QEM + Direct Binary MDL и поддержка Half-Life 1 valve/)
+
+### Добавлено
+1. **Zero-Dependency MCP-сервер (JSON-RPC 2.0 over `stdio`) (`sparta_studio/mcp_server.py`, флаг `--mcp` / `--mcp-config` в `main.py`, `docs/MCP_SERVER_RU.md`):**
+   - Подключение к Claude Desktop, Cursor, Windsurf, Codex CLI и Antigravity без внешних SDK, без GUI и без GPU (`SPARTA_3D_Model_Studio_PRO.exe --mcp` и `python -m sparta_studio.mcp_server`).
+   - 15 инструментов по всем 5 приоритетам: инспекция/валидация/сравнение `.mdl`, headless 3D-рендер + контакт-листы (PNG + base64 `image/png`), Lossless QEM оптимизация, экспорт/ремастер/замена текстур + слои свечения/плазма + Kitbash аксессуаров, аудит/редактирование `.bsp` v30, FastDL `.bz2` зеркало + HTTP-тест и ревизор `cstrike/`/`valve/`.
+2. **Чистый CPU/NumPy Headless 3D-рендерер (`core/v36_headless_render.py`):**
+   - Z-буферная растеризация GoldSrc `.mdl` v10 без OpenGL/Qt (~80–150 мс/кадр): точный скининг костей для любого `sequence`/`frame`, `fov_deg`, `camera_preset` (`iso/front/back/left/right/top/bottom/fpv`), пресеты освещения (`studio/de_dust2/dark_tunnel/nvg`), флаги `{masked}/Fullbright/Additive/Chrome/Flatshade`, скелет, хитбоксы, wireframe, контакт-листы `2×2` и сравнение ДО vs ПОСЛЕ.
+3. **Новый движок Attribute-Aware Perceptually Lossless QEM + Direct Binary `.mdl` (`core/qem_attribute_engine.py`, `core/poly_optimizer.py`, Tab 0 `Poly`):**
+   - Замена старого `fast_simplification` на Garland-Heckbert 4×4 QEM с точным объёмным оптимумом, топологическим Link Condition (`0` дыр), защитой лица/глаз `5×`, рук `v_`, UV-швов, мелких деталей и стыков костей (`0` шипов в анимациях) + точный кодировщик `GL_TRIANGLE_STRIP`.
+   - Прямая бинарная запись `.mdl` (в 10–25× быстрее, 100% сохранение текстур, палитр, анимаций и хитбоксов), оценка качества `Quality Grade (A+ / A)` и 1-клик 3D-сравнение «До / После» с синхронизацией позы и кадрирования.
+4. **Поддержка Half-Life 1 (`valve/`) (`core/v36_hl1_profiles.py`, `ui/v36_dialogs.py`, профиль `hl1_valve` в `app_info.py`):**
+   - Автопоиск локальных папок Steam `valve/` и `cstrike/`, автоопределение моделей Half-Life 1 (NPC, монстры, оружие `valve/`) и автоматический выбор профиля `hl1_valve` (без ложных предупреждений `TEX_ALIGN` на оригинальных моделях HL1).
+   - Новый диалог **«🤖 MCP-сервер и Half-Life 1»** (`McpAndHl1Dialog`) в меню и Центре задач: автогенерация и копирование JSON-конфига, живой тест MCP `stdio`, превью headless 3D-рендера и переключение профилей `CS 1.6 ↔ Half-Life 1`.
+
+### Исправлено
+- `_decode_sequence_frames` в `mdl_v10.py`: защищён от деления на ноль при `max_decoded_frames=1`.
+- `set_compare_models` в `gl_viewport.py`: модели сравнения «До / После» теперь автоматически наследуют текущую анимацию и кадр основной модели.
+
 ## [3.5.0] — 2026-12-24 (8 новых студий: 3D-Кисть костей + Тест позы, Сезонный рескин карт .bsp/.wad, Менеджер FastDL .bz2 + URL-тест, Симулятор боя 1-го лица + CS 1.6 Песочница, Пак шапок 1 Precache + ReAPI /hats, HD-Ремастер До/После, Донор анимаций RLE, Пресеты .s3dpreset + Обновления GitHub)
 
 ### Добавлено

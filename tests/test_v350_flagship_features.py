@@ -473,7 +473,7 @@ def test_9_live_qt_gui_and_screenshots(tmp: Path) -> None:
 
 def main() -> int:
     print(f"=== SPARTA 3D Model Studio PRO v{APP_VERSION} — E2E Flagship Suite ===")
-    _assert(APP_VERSION == "3.5.0", f"Expected APP_VERSION=3.5.0, got {APP_VERSION}")
+    _assert(tuple(int(x) for x in APP_VERSION.split(".")[:3]) >= (3, 5, 0), f"Expected APP_VERSION>=3.5.0, got {APP_VERSION}")
     tmp = Path(tempfile.mkdtemp(prefix="sparta_v350_e2e_"))
     try:
         test_1_bone_rig_paint(tmp)

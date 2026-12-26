@@ -8,6 +8,18 @@ import time
 import traceback
 from pathlib import Path
 
+# Headless MCP JSON-RPC 2.0 stdio mode MUST execute BEFORE importing Qt / OpenGL
+# so AI agents (Claude Desktop, Cursor, Windsurf, Codex, Antigravity) can spawn
+# `SPARTA_3D_Model_Studio_PRO.exe --mcp` with zero GUI window and instant startup!
+if "--mcp" in sys.argv:
+    from sparta_studio.mcp_server import run_stdio_server
+    raise SystemExit(run_stdio_server())
+if "--mcp-config" in sys.argv:
+    import json as _json
+    from sparta_studio.mcp_server import get_mcp_client_config
+    print(_json.dumps(get_mcp_client_config("auto"), ensure_ascii=False, indent=2))
+    raise SystemExit(0)
+
 from sparta_studio.qt_compat import IS_QT6, QtCore, QtGui, QtWidgets
 
 Qt = QtCore.Qt
@@ -218,6 +230,14 @@ def _parse_initial_file(argv: list[str]) -> str | None:
 
 
 def main() -> int:
+    if "--mcp" in sys.argv:
+        from sparta_studio.mcp_server import run_stdio_server
+        return run_stdio_server()
+    if "--mcp-config" in sys.argv:
+        import json as _json
+        from sparta_studio.mcp_server import get_mcp_client_config
+        print(_json.dumps(get_mcp_client_config("auto"), ensure_ascii=False, indent=2))
+        return 0
     # High-DPI & cross-GPU OpenGL setup BEFORE QApplication is created
     os.environ.setdefault("QT_ENABLE_HIGHDPI_SCALING", "1")
     force_hw_gl = ("--hardware-gl" in sys.argv) or (os.environ.get("SPARTA_HARDWARE_GL", "").strip() == "1")

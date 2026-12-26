@@ -599,4 +599,6 @@ QUICK_ACTION_ICONS: dict[str, tuple[str, str]] = {
     "texture_remaster": ("palette", "#B185FF"),
     "anim_donor": ("weapon", "#39D2F7"),
     "presets_updates": ("hub", "#F0BA49"),
+    "mcp_server": ("code", "#39D2F7"),
+    "hl1_profile": ("doctor", "#F28B3C"),
 }

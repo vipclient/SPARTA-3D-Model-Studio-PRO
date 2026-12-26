@@ -5340,7 +5340,9 @@ QUICK_START_CATEGORIES: list[tuple[str, list[tuple[str, str, str]]]] = [
         ("weapon_pack", "🔫 Конструктор кастомного оружия «под ключ»", "v_/p_/w_ + авто-конвертация WAV + HUD-спрайт (.spr/.txt) + готовый ReAPI .sma/.amxx и ZIP cstrike/!"),
         ("server_auditor", "🚀 Ревизор сборки сервера cstrike/ (+Авто-починка)", "Найдёт битые WAV, *T.mdl, >512 precache и тяжёлые файлы — и починит в 1 клик!"),
         ("amxx_plugin", "🔌 Генератор плагинов AMXX 1.10 + ReAPI (.sma)", "Готовый компилируемый плагин под ваши скины, аксессуары или спрайты."),
-        ("presets_updates", "✨ Пресеты сообщества (.s3dpreset) и Обновления GitHub (NEW v3.5)", "10 готовых пресетов сообщества (экспорт/импорт .s3dpreset) + проверка новых версий на GitHub Releases!"),
+        ("mcp_server", "🤖 MCP-сервер для ИИ-агентов (15 инструментов + Headless 3D) (NEW v3.6)", "Подключите студию к Claude, Cursor, Codex или Antigravity по stdio (--mcp): инспекция, рендер 3D с FOV, QEM, текстуры, BSP и FastDL!"),
+        ("hl1_profile", "☢️ Поддержка Half-Life 1 (valve/) и профили GoldSrc (NEW v3.6)", "Переключение CS 1.6 ↔ Half-Life 1 (valve/), автопоиск моделей/карт HL1 и корректная валидация NPC и оружия valve/!"),
+        ("presets_updates", "✨ Пресеты сообщества (.s3dpreset) и Обновления GitHub", "10 готовых пресетов сообщества (экспорт/импорт .s3dpreset) + проверка новых версий на GitHub Releases!"),
     ]),
 ]
 

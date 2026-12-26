@@ -296,7 +296,9 @@ def _decode_sequence_frames(
     if numframes <= 0 or animindex <= 0 or animindex >= len(anim_blob):
         return default_pose[None, :, :]
 
-    if numframes <= max_decoded_frames:
+    if max_decoded_frames <= 1:
+        frame_indices = [0]
+    elif numframes <= max_decoded_frames:
         frame_indices = list(range(numframes))
     else:
         step = (numframes - 1) / float(max_decoded_frames - 1)
