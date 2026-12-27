@@ -72,17 +72,17 @@ def profile_cstrike_fps_and_weight(
                 extra = {"tris": tris, "max_verts": max_v, "textures": len(m.textures), "tex_kb": round(tex_kb, 1)}
                 if tris > 15000:
                     fps_score += 55
-                    issues.append(f"{tris} tris (очень тяжёлая для FPS)")
+                    issues.append(f"{tris} полиг. (очень тяжёлая для FPS)")
                     optimizable = True
                 elif tris > 6000:
                     fps_score += 32
-                    issues.append(f"{tris} tris (высокая детализация)")
+                    issues.append(f"{tris} полиг. (высокая детализация)")
                     optimizable = True
                 elif tris > 2500:
                     fps_score += 12
                 if max_v > 2048:
                     fps_score += 30
-                    issues.append(f"{max_v} verts > 2048 лимит!")
+                    issues.append(f"{max_v} верш., предел 2048")
                     optimizable = True
                 if tex_kb > 1500:
                     fps_score += 20

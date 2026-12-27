@@ -68,10 +68,13 @@ def _extract_generic_accessory(src_path: Path, max_tex_dim: int = 512) -> tuple[
     if ext == ".mdl":
         acc_mdl = parse_mdl(src_path, decode_animations=False)
         raw_meshes, acc_texs = _extract_accessory_geometry_world(acc_mdl)
+        order = {ti: k for k, ti in enumerate(sorted(acc_texs))}
         packed_texs = [
-            _resize_and_pack_texture_goldsrc(t.to_rgba_array(), t.name, t.flags, max_dim=max_tex_dim)
-            for t in acc_texs
+            _resize_and_pack_texture_goldsrc(acc_texs[ti].to_rgba_array(), acc_texs[ti].name, acc_texs[ti].flags, max_dim=max_tex_dim)
+            for ti in order
         ]
+        for ms in raw_meshes:
+            ms["tex_idx"] = order.get(ms["donor_tex_idx"], 0)
         if not packed_texs:
             packed_texs.append(_resize_and_pack_texture_goldsrc(np.full((64, 64, 4), 200, dtype=np.uint8), f"{src_path.stem}.bmp", 0, max_dim=max_tex_dim))
         return raw_meshes, packed_texs
@@ -378,6 +381,7 @@ def build_hats_pack_bundle(
         verts_local: list[tuple[float, float, float]] = []
         vinfo = bytearray()
         norms_local: list[tuple[float, float, float]] = []
+        norm_map: dict[tuple[int, int, int], int] = {}
         ninfo = bytearray()
         meshes_by_tex: dict[int, list[tuple[Any, Any, Any]]] = {}
         total_tris_item = 0
@@ -396,7 +400,10 @@ def build_hats_pack_bundle(
             nt = len(pts) // 3
             for ti in range(nt):
                 if len(verts_local) + 3 > GOLDSRC_MAX_VERTS_PER_SUBMODEL - 4 or len(norms_local) + 3 > GOLDSRC_MAX_VERTS_PER_SUBMODEL - 4:
-                    break
+                    raise ValueError(
+                        f"Аксессуар «{item.display_name or src_p.name}» слишком детальный: GoldSrc допускает 2048 вершин на одну часть модели. "
+                        "Уменьшите число полигонов на вкладке «Полигоны» и добавьте его снова."
+                    )
                 corners = []
                 for ci in range(3):
                     k = ti * 3 + ci
@@ -409,9 +416,13 @@ def build_hats_pack_bundle(
                         vert_map[vk] = vi
                         verts_local.append((float(p3[0]), float(p3[1]), float(p3[2])))
                         vinfo.append(b_idx & 0xFF)
-                    ni = len(norms_local)
-                    norms_local.append((float(n3[0]), float(n3[1]), float(n3[2])))
-                    ninfo.append(b_idx & 0xFF)
+                    nk = (int(round(float(n3[0]) * 256)), int(round(float(n3[1]) * 256)), int(round(float(n3[2]) * 256)))
+                    ni = norm_map.get(nk)
+                    if ni is None:
+                        ni = len(norms_local)
+                        norm_map[nk] = ni
+                        norms_local.append((float(n3[0]), float(n3[1]), float(n3[2])))
+                        ninfo.append(b_idx & 0xFF)
                     corners.append((vi, ni, float(uvs[k, 0]), float(uvs[k, 1])))
                 meshes_by_tex.setdefault(g_tidx, []).append((corners[0], corners[1], corners[2]))
                 total_tris_item += 1

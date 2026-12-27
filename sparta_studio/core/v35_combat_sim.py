@@ -151,7 +151,9 @@ def render_cs16_hud_overlay_rgba(
     # Subtle bottom bar shadow backdrop
     dr.rectangle([12, by - 8, 250, ch - 10], fill=(8, 12, 18, 105))
     dr.text((22, by), f"+ {hp}", font=font_lg, fill=amber)
-    dr.text((130, by), f"🛡 {armor}", font=font_lg, fill=amber)
+    ax, ay = 132, by + 3          # armor shield drawn by hand: the font has no such glyph
+    dr.polygon([(ax, ay), (ax + 8, ay + 3), (ax + 16, ay), (ax + 16, ay + 10), (ax + 8, ay + 19), (ax, ay + 10)], fill=amber)
+    dr.text((154, by), f"{armor}", font=font_lg, fill=amber)
 
     # Round Timer (bottom center)
     dr.text((cw // 2 - 34, by + 2), "1:45", font=font_lg, fill=amber_dim)

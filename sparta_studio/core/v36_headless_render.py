@@ -658,7 +658,7 @@ def render_mdl_headless_image(
             text = (
                 f"{mdl.path.name}  |  {preset.upper()} FOV {eff_fov:.0f}°  |  "
                 f"seq #{seq_idx}:{seq_name} f{frame_idx}/{max(1, seq_frames)}  |  "
-                f"{mdl.total_triangles()} tris · {len(mdl.bones)} bones"
+                f"{mdl.total_triangles()} полиг. · {len(mdl.bones)} костей"
             )
         bar_h = 24
         draw.rectangle([0, height - bar_h, width, height], fill=(10, 12, 18, 200))
@@ -728,14 +728,14 @@ def render_mdl_contact_sheet_png(
             camera_preset=preset, sequence=sequence, frame=frame,
             lighting_preset=lighting_preset, show_bones=show_bones,
             show_hitboxes=show_hitboxes, wireframe=wireframe,
-            hud_label=f"ДО: {mdl.path.name} ({mdl.total_triangles()} tris · {mdl.file_size // 1024} KB)",
+            hud_label=f"ДО: {mdl.path.name} ({mdl.total_triangles()} полиг. · {mdl.file_size // 1024} КБ)",
         )
         img_b, meta_b = render_mdl_headless_image(
             mdl_b, width=cell_width, height=cell_height, fov_deg=fov_deg,
             camera_preset=preset, sequence=sequence, frame=frame,
             lighting_preset=lighting_preset, show_bones=show_bones,
             show_hitboxes=show_hitboxes, wireframe=wireframe,
-            hud_label=f"ПОСЛЕ: {mdl_b.path.name} ({mdl_b.total_triangles()} tris · {mdl_b.file_size // 1024} KB)",
+            hud_label=f"ПОСЛЕ: {mdl_b.path.name} ({mdl_b.total_triangles()} полиг. · {mdl_b.file_size // 1024} КБ)",
         )
         sheet = Image.new("RGB", (cell_width * 2 + 4, cell_height), (246, 196, 83))
         sheet.paste(img_a, (0, 0))

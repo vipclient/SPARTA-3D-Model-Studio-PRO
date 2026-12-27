@@ -873,6 +873,85 @@ def _tool_mdl_geometry_hitbox_doctor(args: dict[str, Any]) -> dict[str, Any]:
     return _text_result(rep)
 
 
+def _tool_weaponlist_generate(args: dict[str, Any]) -> dict[str, Any]:
+    from sparta_studio.core.v37_hud_motd_studio import serialize_weapon_hud_txt
+    from sparta_studio.core.v37_weaponlist_hud_designer import (
+        CS16_WEAPONLIST_DB,
+        build_default_weaponlist_slots,
+        generate_weaponlist_amxx_code,
+        sanitize_weaponlist_name,
+    )
+
+    base_key = str(args.get("base_weapon", "weapon_ak47")).strip().lower()
+    if not base_key.startswith("weapon_"):
+        base_key = "weapon_" + base_key
+    if base_key not in CS16_WEAPONLIST_DB:
+        base_key = "weapon_ak47"
+    custom_name = sanitize_weaponlist_name(str(args.get("custom_name", f"{base_key}_custom")))
+    spr_stem = str(args.get("sprite_stem") or f"640hud_{custom_name.replace('weapon_', '')}")[:28]
+    slots = args.get("slots") or build_default_weaponlist_slots(base_key, spr_stem)
+    txt = serialize_weapon_hud_txt(slots)
+    sma = generate_weaponlist_amxx_code(custom_name, base_key, slots, full_plugin=bool(args.get("full_plugin", True)))
+    out_files: dict[str, str] = {}
+    if args.get("out_dir"):
+        root = Path(str(args["out_dir"])).resolve()
+        (root / "sprites").mkdir(parents=True, exist_ok=True)
+        (root / "addons" / "amxmodx" / "scripting").mkdir(parents=True, exist_ok=True)
+        tp = root / "sprites" / f"{custom_name}.txt"
+        sp = root / "addons" / "amxmodx" / "scripting" / f"sparta_{custom_name}.sma"
+        tp.write_text(txt, encoding="ascii", errors="ignore")
+        sp.write_text(sma, encoding="utf-8")
+        out_files = {"txt_path": str(tp), "sma_path": str(sp)}
+    return _text_result({
+        "custom_name": custom_name,
+        "base_weapon": base_key,
+        "weapon_meta": CS16_WEAPONLIST_DB[base_key],
+        "weapon_txt": txt,
+        "amxx_code": sma,
+        "files": out_files,
+    })
+
+
+def _tool_hud_message_generate(args: dict[str, Any]) -> dict[str, Any]:
+    from sparta_studio.core.v37_weaponlist_hud_designer import (
+        HudMessageLayer,
+        detect_hud_issues,
+        generate_hud_amxx_code,
+        generate_hud_cfg_lines,
+    )
+
+    raw_layers = args.get("layers") or []
+    if not raw_layers:
+        raw_layers = [{
+            "name": str(args.get("name", "HUD")),
+            "kind": str(args.get("kind", "hud")),
+            "text": str(args.get("text", "SPARTA CS 1.6")),
+            "r": int(args.get("r", 240)),
+            "g": int(args.get("g", 186)),
+            "b": int(args.get("b", 73)),
+            "x": float(args.get("x", -1.0)),
+            "y": float(args.get("y", 0.25)),
+            "effect": int(args.get("effect", 0)),
+            "holdtime": float(args.get("holdtime", 5.0)),
+            "channel": int(args.get("channel", -1)),
+        }]
+    layers = [HudMessageLayer.from_dict(x) for x in raw_layers if isinstance(x, dict)]
+    aspect = str(args.get("aspect", "4:3"))
+    issues = detect_hud_issues(layers, aspect=aspect)
+    amxx = generate_hud_amxx_code(
+        layers,
+        use_sync_hud=bool(args.get("use_sync_hud", True)),
+        full_plugin=bool(args.get("full_plugin", False)),
+    )
+    cfg = generate_hud_cfg_lines(layers)
+    return _text_result({
+        "layers_count": len(layers),
+        "issues": issues,
+        "amxx_code": amxx,
+        "cfg_lines": cfg,
+    })
+
+
 def _tool_fastdl_audit_and_mirror(args: dict[str, Any]) -> dict[str, Any]:
     from sparta_studio.core.v35_fastdl_manager import (
         build_incremental_bz2_mirror,
@@ -1410,6 +1489,46 @@ MCP_TOOLS: list[dict[str, Any]] = [
             "required": ["mdl_path"],
         },
         "handler": _tool_mdl_geometry_hitbox_doctor,
+    },
+    {
+        "name": "weaponlist_generate",
+        "priority": 5,
+        "category_ru": "5. Аудит карт (.bsp), FastDL и сервера",
+        "description": "Generate CS 1.6 sprites/weapon_<custom>.txt and warning-free AMXX 1.10 MSG_WeaponList Pawn code for any of the 29 base CS 1.6 weapons.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "base_weapon": {"type": "string", "default": "weapon_ak47"},
+                "custom_name": {"type": "string", "default": "weapon_ak47_sparta"},
+                "sprite_stem": {"type": "string"},
+                "full_plugin": {"type": "boolean", "default": True},
+                "out_dir": {"type": "string"},
+            },
+        },
+        "handler": _tool_weaponlist_generate,
+    },
+    {
+        "name": "hud_message_generate",
+        "priority": 5,
+        "category_ru": "5. Аудит карт (.bsp), FastDL и сервера",
+        "description": "Validate CS 1.6 HUD/DHUD screen coordinates & RGB colors against built-in CS 1.6 UI safe zones (radar/chat/HP/killfeed/crosshair, 128-byte DHUD limit) and generate AMXX 1.10 Pawn + plugin .cfg lines.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "layers": {"type": "array", "items": {"type": "object"}},
+                "kind": {"type": "string", "enum": ["hud", "dhud"], "default": "hud"},
+                "text": {"type": "string"},
+                "r": {"type": "integer", "default": 240},
+                "g": {"type": "integer", "default": 186},
+                "b": {"type": "integer", "default": 73},
+                "x": {"type": "number", "default": -1.0},
+                "y": {"type": "number", "default": 0.25},
+                "aspect": {"type": "string", "enum": ["4:3", "16:9"], "default": "4:3"},
+                "use_sync_hud": {"type": "boolean", "default": True},
+                "full_plugin": {"type": "boolean", "default": False},
+            },
+        },
+        "handler": _tool_hud_message_generate,
     },
 ]
 

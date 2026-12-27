@@ -140,7 +140,7 @@ def analyze_server_models_folder(
     if corrupt_or_bad:
         plan.append(f"Исправить или удалить {len(corrupt_or_bad)} повреждённых/несовместимых моделей.")
     if high_poly:
-        plan.append(f"Оптимизировать Poly для {len(high_poly)} высокополигональных моделей (≥2500 tris).")
+        plan.append(f"Оптимизировать Poly для {len(high_poly)} высокополигональных моделей (от 2500 полигонов).")
     if dup_models:
         plan.append(f"Устранить {len(dup_models)} групп полных дубликатов .mdl.")
     if merge_candidates:

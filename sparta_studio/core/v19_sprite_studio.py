@@ -39,7 +39,7 @@ from sparta_studio.core.v16_tools import clean_masked_png_to_goldsrc
 
 SPRITE_USECASE_PRESETS: dict[str, dict[str, Any]] = {
     "map_preview": {
-        "name_ru": "🗺️ Фото карт (Map Preview)",
+        "name_ru": "Фото карт",
         "hint_ru": "Пак превью карт для голосования (MapChooser): 1 кадр = 1 карта (256×160, сочные цвета, рамка + подпись).",
         "spr_type": 2,      # VP_PARALLEL
         "tex_format": 0,    # SPR_NORMAL
@@ -50,7 +50,7 @@ SPRITE_USECASE_PRESETS: dict[str, dict[str, Any]] = {
         "preview_bg": "cs_hud",
     },
     "head_icon": {
-        "name_ru": "👑 Иконка VIP / Клан",
+        "name_ru": "Иконка над игроком",
         "hint_ru": "Иконка над головой игрока (VIP, Админ, Девушка, Клан): прозрачный фон без синей каймы #0000FF.",
         "spr_type": 2,      # VP_PARALLEL (always faces player)
         "tex_format": 3,    # SPR_ALPHTEST
@@ -61,7 +61,7 @@ SPRITE_USECASE_PRESETS: dict[str, dict[str, Any]] = {
         "preview_bg": "dust2",
     },
     "glow_fx": {
-        "name_ru": "✨ Свечение / Эффект / Прицел",
+        "name_ru": "Свечение и прицел",
         "hint_ru": "Светящийся эффект, аура, вспышка, лазер или прицел: чёрный фон становится на 100% прозрачным в CS 1.6!",
         "spr_type": 2,      # VP_PARALLEL
         "tex_format": 1,    # SPR_ADDITIVE
@@ -72,7 +72,7 @@ SPRITE_USECASE_PRESETS: dict[str, dict[str, Any]] = {
         "preview_bg": "dark_tunnel",
     },
     "wall_banner": {
-        "name_ru": "📢 Баннер на стену карты",
+        "name_ru": "Баннер на стену",
         "hint_ru": "Реклама сайта/Telegram на стене карты (de_dust2 и др.): ориентированный спрайт 256×128.",
         "spr_type": 3,      # ORIENTED
         "tex_format": 0,    # SPR_NORMAL
@@ -83,7 +83,7 @@ SPRITE_USECASE_PRESETS: dict[str, dict[str, Any]] = {
         "preview_bg": "dust2",
     },
     "ranks_killmark": {
-        "name_ru": "🏅 Ранги / Killmark (пак)",
+        "name_ru": "Ранги и килл-марки",
         "hint_ru": "Серия званий, рангов AES/CSStatsX или килл-марок в 1 файле .spr с прозрачным фоном.",
         "spr_type": 2,      # VP_PARALLEL
         "tex_format": 3,    # SPR_ALPHTEST

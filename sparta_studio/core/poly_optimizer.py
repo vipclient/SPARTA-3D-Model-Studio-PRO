@@ -36,7 +36,8 @@ GOLDSRC_MAX_VERTS_PER_SUBMODEL = 2048
 
 OPTIMIZER_MODES: dict[str, dict[str, Any]] = {
     "smart_auto": {
-        "name_ru": "💎 Авто без потерь качества (Smart Lossless Auto)",
+        "name_ru": "Авто, без потери вида",
+        "hint_ru": "Убирает лишнее и сам останавливается, пока отличий не видно",
         "default_reduction": 0.55,
         "max_error_limit": 0.22,
         "max_geom_rel": 0.0034,
@@ -46,7 +47,8 @@ OPTIMIZER_MODES: dict[str, dict[str, Any]] = {
         "protect_tiny": True,
     },
     "lossless": {
-        "name_ru": "Без потерь (Lossless — только плоские и лишние грани)",
+        "name_ru": "Только лишние грани",
+        "hint_ru": "Плоские и вырожденные грани, форма не меняется совсем",
         "default_reduction": 0.50,
         "max_error_limit": 0.05,
         "max_geom_rel": 0.0008,
@@ -56,7 +58,8 @@ OPTIMIZER_MODES: dict[str, dict[str, Any]] = {
         "protect_tiny": True,
     },
     "max_quality": {
-        "name_ru": "Максимальное качество (отклонение ≤ 0.20% · UV ≤ 0.9 px)",
+        "name_ru": "Высокое качество",
+        "hint_ru": "Отклонение формы до 0,20%, сдвиг текстуры до 0,9 px",
         "default_reduction": 0.38,
         "max_error_limit": 0.14,
         "max_geom_rel": 0.0020,
@@ -66,7 +69,8 @@ OPTIMIZER_MODES: dict[str, dict[str, Any]] = {
         "protect_tiny": True,
     },
     "balanced": {
-        "name_ru": "Сбалансированный (оптимум CS 1.6 FPS / качество)",
+        "name_ru": "Баланс FPS и вида",
+        "hint_ru": "Заметно легче, мелкие отличия видны только вблизи",
         "default_reduction": 0.48,
         "max_error_limit": 0.34,
         "max_geom_rel": 0.0055,
@@ -76,7 +80,8 @@ OPTIMIZER_MODES: dict[str, dict[str, Any]] = {
         "protect_tiny": False,
     },
     "max_perf": {
-        "name_ru": "Максимальная производительность (слабые ПК / большие паки)",
+        "name_ru": "Максимум FPS",
+        "hint_ru": "Для слабых ПК и больших паков, силуэт сохраняется",
         "default_reduction": 0.65,
         "max_error_limit": 0.65,
         "max_geom_rel": 0.0120,
@@ -86,7 +91,8 @@ OPTIMIZER_MODES: dict[str, dict[str, Any]] = {
         "protect_tiny": False,
     },
     "target_percent": {
-        "name_ru": "Уменьшение на заданный процент",
+        "name_ru": "На заданный процент",
+        "hint_ru": "Доля задаётся в поле «Убрать не более»",
         "default_reduction": 0.40,
         "max_error_limit": 0.45,
         "max_geom_rel": 0.0065,
@@ -96,7 +102,8 @@ OPTIMIZER_MODES: dict[str, dict[str, Any]] = {
         "protect_tiny": False,
     },
     "target_triangles": {
-        "name_ru": "Указанное количество треугольников",
+        "name_ru": "До заданного числа",
+        "hint_ru": "Число задаётся в поле «Оставить полигонов»",
         "default_reduction": 0.40,
         "max_error_limit": 0.60,
         "max_geom_rel": 0.0095,
@@ -106,7 +113,8 @@ OPTIMIZER_MODES: dict[str, dict[str, Any]] = {
         "protect_tiny": False,
     },
     "auto_cs16": {
-        "name_ru": "Автоподбор под ограничения Steam CS 1.6 (≤2048 вершин)",
+        "name_ru": "Под лимиты CS 1.6",
+        "hint_ru": "Не больше 2048 вершин в каждой сабмодели",
         "default_reduction": 0.45,
         "max_error_limit": 0.35,
         "max_geom_rel": 0.0050,
@@ -116,7 +124,8 @@ OPTIMIZER_MODES: dict[str, dict[str, Any]] = {
         "protect_tiny": True,
     },
     "max_within_error": {
-        "name_ru": "Макс. сокращение в пределах допустимой погрешности",
+        "name_ru": "До заданной погрешности",
+        "hint_ru": "Предел задаётся в поле «Погрешность»",
         "default_reduction": 0.72,
         "max_error_limit": 0.15,
         "max_geom_rel": 0.0022,
@@ -901,7 +910,7 @@ def optimize_mdl_file(
     dec["qc_path"].write_bytes((sanitize_qc_for_goldsrc(raw_qc, modelname=out.name)).replace("\r\n", "\n").encode("latin-1", errors="replace"))
     comp = compile_qc(dec["qc_path"], cwd=dec["out_dir"], extra_tex_flags=t_flags, fallback_base_mdl=src)
     if not comp["ok"] or not comp["mdl_path"]:
-        raise RuntimeError(f"Ошибка компиляции после Poly-оптимизации:\n{comp['hint']}\n{comp['log'][-1500:]}")
+        raise RuntimeError(f"Ошибка компиляции после Poly-оптимизации:\n{comp['hint']}")
 
     shutil.copy2(comp["mdl_path"], out)
     after_size = out.stat().st_size

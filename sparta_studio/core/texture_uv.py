@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import math
 import shutil
 from collections import defaultdict
@@ -142,7 +143,8 @@ def cleanup_and_dedup_mdl_textures(
             dedup_count += 1
             continue
         by_hash[dig] = bmp.name
-        img = Image.open(bmp)
+        # Read through memory: Pillow maps BMP files, and Windows then refuses to overwrite them
+        img = Image.open(io.BytesIO(bmp.read_bytes()))
         w, h = img.size
         if w % 8 != 0 or h % 8 != 0 or max(w, h) > max_tex_dim or (w * h) > (max_tex_dim * max_tex_dim):
             sc = min(1.0, max_tex_dim / float(max(w, h)))
@@ -185,7 +187,7 @@ def cleanup_and_dedup_mdl_textures(
     dec["qc_path"].write_bytes((sanitize_qc_for_goldsrc(raw_qc, modelname=out_t.name)).replace("\r\n", "\n").encode("latin-1", errors="replace"))
     comp = compile_qc(dec["qc_path"], cwd=dec["out_dir"], extra_tex_flags=t_flags, fallback_base_mdl=src)
     if not comp["ok"] or not comp["mdl_path"]:
-        raise RuntimeError(f"Ошибка перекомпиляции после очистки текстур:\n{comp['hint']}\n{comp['log'][-1500:]}")
+        raise RuntimeError(f"Ошибка перекомпиляции после очистки текстур:\n{comp['hint']}")
     shutil.copy2(comp["mdl_path"], out_t)
     return {
         "mdl_path": str(out_t),
@@ -316,7 +318,7 @@ def apply_uv_transform_to_mdl(
     )
     comp = compile_qc(dec["qc_path"], cwd=dec["out_dir"], extra_tex_flags=t_flags, fallback_base_mdl=src)
     if not comp["ok"] or not comp["mdl_path"]:
-        raise RuntimeError(f"Ошибка перекомпиляции UV:\n{comp['hint']}\n{comp['log'][-1200:]}")
+        raise RuntimeError(f"Ошибка перекомпиляции UV:\n{comp['hint']}")
     shutil.copy2(comp["mdl_path"], out_t)
     return {
         "mdl_path": str(out_t),

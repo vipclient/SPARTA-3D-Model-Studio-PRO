@@ -189,7 +189,7 @@ def diagnose_for_cs16_adaptation(model_path: str | Path) -> dict[str, Any]:
         total_verts = sum(len(g.vertices) for g in scene.geometry.values() if hasattr(g, "vertices"))
         issues.append({"severity": "INFO", "msg": f"Универсальный 3D-формат ({ext.upper()}): {total_tris} полигонов, {total_verts} вершин — требуется пересадка на скелет CS 1.6."})
         if total_tris > 4500:
-            issues.append({"severity": "WARNING", "msg": f"Высокая полигональность ({total_tris} tris) — желательно оптимизировать под CS 1.6."})
+            issues.append({"severity": "WARNING", "msg": f"Много полигонов ({total_tris}) — желательно оптимизировать под CS 1.6."})
         return {
             "ok": True,
             "path": str(p),

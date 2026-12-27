@@ -177,7 +177,7 @@ def validate_mdl(mdl: MdlModel, profile_key: str = "steam_cs16") -> ValidationRe
     add(
         "info",
         "SUMMARY",
-        f"Тип: {mdl.model_role()} | {tot_tris} tris, макс. {max_v} verts/submodel, {n_bones} костей, {n_tex} текстур ({mdl.texture_memory_bytes() // 1024} КБ), {n_seq} анимаций, {mdl.numskinfamilies} skin families.",
+        f"Тип: {mdl.model_role()} | {tot_tris} полиг., до {max_v} верш. в сабмодели, {n_bones} костей, {n_tex} текстур ({mdl.texture_memory_bytes() // 1024} КБ), {n_seq} анимаций, {mdl.numskinfamilies} skin families.",
     )
 
     has_err = any(f.severity == "error" for f in findings)

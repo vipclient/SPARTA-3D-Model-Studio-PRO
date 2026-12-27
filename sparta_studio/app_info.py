@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 APP_NAME = "SPARTA 3D Model Studio PRO"
-APP_VERSION = "3.7.0"
+APP_VERSION = "3.8.0"
 APP_AUTHOR = "SPARTA"
 APP_PROJECT = "CS-SPARTA.COM"
 APP_ORG = "SPARTA"
@@ -232,6 +232,39 @@ def open_folder_in_file_manager(folder: str | Path) -> None:
         subprocess.Popen(["open", p])
     else:
         subprocess.Popen(["xdg-open", p])
+
+
+def write_error_log(header: str, details: str) -> Path | None:
+    """Append technical details to the error journal; never raises."""
+    try:
+        log_p = error_log_path()
+        log_p.parent.mkdir(parents=True, exist_ok=True)
+        with log_p.open("a", encoding="utf-8", errors="replace") as f:
+            f.write(f"\n=== [{time.strftime('%Y-%m-%d %H:%M:%S')}] {header} ===\n{details}\n")
+        return log_p
+    except Exception:
+        return None
+
+
+def friendly_error(exc: BaseException) -> str:
+    """Text for a message box: the reason in plain words, without a Python traceback."""
+    text = str(exc).strip()
+    if isinstance(exc, PermissionError):
+        return f"Нет доступа к файлу. Возможно, он открыт в другой программе или игре.\n{exc.filename or text}"
+    if isinstance(exc, FileNotFoundError) and exc.filename:
+        return f"Файл не найден:\n{exc.filename}"
+    if isinstance(exc, MemoryError):
+        return "Не хватило памяти. Закройте лишние программы и повторите."
+    if isinstance(exc, UnicodeDecodeError):
+        return "Файл повреждён или это файл другого типа: прочитать его не удалось."
+    if isinstance(exc, OSError) and exc.filename:
+        return f"Не удалось прочитать или записать файл:\n{exc.filename}\n{exc.strerror or text}"
+    if isinstance(exc, (ValueError, RuntimeError, FileNotFoundError, IndexError)) and any("а" <= c.lower() <= "я" for c in text):
+        return text
+    return (
+        "Операция не выполнена из-за внутренней ошибки программы.\n"
+        f"{type(exc).__name__}: {text or 'без описания'}\nПодробности записаны в журнал ошибок:\n{error_log_path()}"
+    )
 
 
 def atomic_write_bytes(target_path: str | Path, data: bytes, create_backup: bool = True) -> Path:

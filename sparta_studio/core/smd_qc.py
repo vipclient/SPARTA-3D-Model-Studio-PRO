@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import os
 import re
 import shutil
@@ -11,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from sparta_studio.app_info import (
+    write_error_log,
     STUDIO_NF_ADDITIVE,
     STUDIO_NF_ALPHA,
     STUDIO_NF_CHROME,
@@ -473,10 +475,39 @@ def inject_skinfamilies_into_qc(qc_text: str, skin_rows: list[list[str]]) -> str
     return "\n".join(filtered[:insert_at] + ["", "\n".join(block), ""] + filtered[insert_at:]) + "\n"
 
 
+_COMPILE_ERRORS_RU: tuple[tuple[str, str], ...] = (
+    (r"too many vert|maxstudioverts", "Превышен лимит вершин GoldSrc: 2048 на одну часть модели. Уменьшите число полигонов на вкладке «Полигоны» или разделите модель на части."),
+    (r"too many norm", "Превышен лимит нормалей GoldSrc на одну часть модели. Уменьшите число полигонов или разделите модель на части."),
+    (r"too many tri|maxstudiotriangles", "Превышен лимит полигонов GoldSrc на одну часть модели. Уменьшите их число на вкладке «Полигоны»."),
+    (r"too many bones", "В модели больше 128 костей — это предел GoldSrc."),
+    (r"illegal parent bone", "Скелет добавленной части не совпадает со скелетом модели: у одноимённых костей разные родители. Нужна часть, сделанная на том же скелете."),
+    (r"unknown attachment link", "Точка крепления ссылается на кость, которой нет в собранной модели (компилятор убирает кости без вершин)."),
+    (r"cannot find bone|unknown bone|bone .*not found|missing bone", "В файле анимации или хитбокса указана кость, которой нет в модели."),
+    (r"duplicate(d)? bone|duplicate node", "В модели две кости с одинаковым именем. Переименуйте одну из них."),
+    (r"bmp.*(not found|can.?t|cannot|unable)|(can.?t|cannot|unable|error) .*\.bmp", "Компилятор не нашёл текстуру BMP. Проверьте, что файл лежит в папке из $cdtexture."),
+    (r"can.?t open|cannot open|could.?n.?t open|error opening|not found|doesn.?t exist", "Компилятор не нашёл файл, указанный в QC. Проверьте имена и пути."),
+    (r"bad command|unknown command|unknown option|unknown studio", "В QC есть команда, которую компилятор GoldSrc не понимает."),
+    (r"not 8 bit|8.?bit|palette", "Текстура BMP должна быть 8-битной, с палитрой 256 цветов."),
+)
+
+
+def studiomdl_error_line(log: str) -> str:
+    """The compiler's own error line without the hundreds of progress lines around it."""
+    hits = re.findall(r"^[*\s]*(?:ERROR|Error)\b[:\s*]*(.+?)\s*$", log or "", re.MULTILINE)
+    return hits[-1][:220] if hits else ""
+
+
 def explain_studiomdl_error_ru(log: str) -> str:
+    """Plain-language reason first, then the original compiler line for those who need it."""
+    line = studiomdl_error_line(log)
+    if line:
+        for pattern, text in _COMPILE_ERRORS_RU:
+            if re.search(pattern, line, re.IGNORECASE):
+                return f"{text}\nСообщение компилятора: {line}"
+        return f"Компилятор studiomdl остановился с ошибкой: {line}"
     low = (log or "").lower()
     if "too many vertices" in low or "maxstudioverts" in low:
-        return "Превышен лимит вершин GoldSrc (2048 на сабмодель). Примените оптимизацию Poly или разделите меш на несколько $body."
+        return _COMPILE_ERRORS_RU[0][1]
     if "too many triangles" in low or "maxstudiotriangles" in low:
         return "Превышен лимит треугольников GoldSrc. Уменьшите количество полигонов."
     if "maxstudiotextures" in low or "too many textures" in low:
@@ -489,7 +520,7 @@ def explain_studiomdl_error_ru(log: str) -> str:
         return "Превышен буфер памяти studiomdl (~2 МБ). Уменьшите размер атласа текстур (384/256) или polycount."
     if "not 8 bit" in low or "palette" in low:
         return "Текстура BMP должна быть 8-битной индексированной (256 цветов)."
-    return "Ошибка компиляции studiomdl — подробности в журнале."
+    return "Компилятор studiomdl остановился без объяснения. Полный вывод записан в журнал ошибок программы."
 
 
 def _compact_base_tail_for_transplant(base: bytearray) -> None:
@@ -533,11 +564,13 @@ def _compact_base_tail_for_transplant(base: bytearray) -> None:
         so = seqidx + si * 176
         if so + 176 > n:
             break
-        numevents, eventidx, numframes, _np, _pi, _mt, _mb, _lm, _mi, _mi2 = struct.unpack_from("<10i", base, so + 44)
+        numevents, eventidx, numframes, numpivots, pivotidx = struct.unpack_from("<5i", base, so + 48)
         numblends, animidx = struct.unpack_from("<2i", base, so + 120)
         seqgroup = struct.unpack_from("<i", base, so + 156)[0]
         if numevents > 0 and eventidx > 0:
             keep_end = max(keep_end, eventidx + numevents * 76)
+        if numpivots > 0 and pivotidx > 0:
+            keep_end = max(keep_end, pivotidx + numpivots * 20)
         if seqgroup == 0 and animidx > 0 and numbones > 0:
             # Each blend has numbones * 6 uint16 offsets relative to bone anim start
             for bl in range(max(1, min(numblends, 16))):
@@ -1193,8 +1226,8 @@ def _sanitize_bmps_for_studiomdl(work_dir: Path, tex_flags: dict[str, int] | Non
                 continue
             seen.add(rp)
             try:
-                with Image.open(bmp) as im_f:
-                    im = im_f.copy()
+                # Read through memory: Pillow maps BMP files, and Windows then refuses to overwrite them
+                im = Image.open(io.BytesIO(bmp.read_bytes()))
                 w, h = im.size
                 needs_fix = (w > 512 or h > 512 or (w * h) > 262144 or im.mode != "P" or (w % 4 != 0))
                 if not needs_fix:
@@ -1276,11 +1309,16 @@ def compile_qc(
 
     out_mdl = (work_dir / safe_out_rel).resolve()
     out_mdl.parent.mkdir(parents=True, exist_ok=True)
+    # Keep the previous build aside: it may be the transplant base itself, and a failed build must not destroy it
+    prev_mdl: Path | None = None
     if out_mdl.exists():
+        prev_mdl = out_mdl.with_name(f"_sparta_prev_{out_mdl.name}")
         try:
-            out_mdl.unlink()
+            os.replace(out_mdl, prev_mdl)
+            if fallback_base_mdl and Path(fallback_base_mdl).resolve() == out_mdl:
+                fallback_base_mdl = prev_mdl
         except OSError:
-            pass
+            prev_mdl = None
 
     qc_arg = compile_qc_path.name if compile_qc_path.parent.resolve() == work_dir else str(compile_qc_path)
     creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -1380,6 +1418,8 @@ def compile_qc(
                 ok = True
                 used_transplant = True
                 log += "\n[SPARTA PRO] Классический studiomdl.exe переполнился на 111+ анимациях — применён безопасный бинарный перенос геометрии/текстур с сохранением 100% оригинальных анимаций и хитбоксов CS 1.6!\n"
+            elif not studiomdl_error_line(log):
+                log += "\n" + (proc2.stdout or "")  # stage 1 crashed silently, this output names the cause
         finally:
             geom_qc.unlink(missing_ok=True)
             geom_mdl.unlink(missing_ok=True)
@@ -1417,11 +1457,22 @@ def compile_qc(
         from sparta_studio.core.validator import validate_file_path
         validation = validate_file_path(out_mdl, "steam_cs16")
 
+    if prev_mdl is not None:
+        try:
+            if ok:
+                prev_mdl.unlink()
+            else:
+                os.replace(prev_mdl, out_mdl)
+        except OSError:
+            pass
+    if not ok:
+        write_error_log(f"studiomdl: {qc.name}", log[-6000:])
+
     return {
         "ok": ok,
         "returncode": 0 if ok else proc.returncode,
-        "mdl_path": str(out_mdl) if out_mdl.is_file() else None,
-        "mdl_size": out_mdl.stat().st_size if out_mdl.is_file() else 0,
+        "mdl_path": str(out_mdl) if ok and out_mdl.is_file() else None,
+        "mdl_size": out_mdl.stat().st_size if ok and out_mdl.is_file() else 0,
         "log": log,
         "hint": "" if ok else explain_studiomdl_error_ru(log),
         "validation": validation,

@@ -121,6 +121,8 @@ def load_project(proj_path: str | Path, extract_dir: str | Path) -> SpartaProjec
     src = Path(proj_path).resolve()
     if not src.is_file():
         raise FileNotFoundError(f"Файл проекта не найден: {src}")
+    if not zipfile.is_zipfile(src):
+        raise ValueError(f"«{src.name}» — не проект SPARTA (.s3dproj), или файл повреждён.")
     ext_dir = Path(extract_dir).resolve()
     if ext_dir.exists():
         shutil.rmtree(ext_dir, ignore_errors=True)

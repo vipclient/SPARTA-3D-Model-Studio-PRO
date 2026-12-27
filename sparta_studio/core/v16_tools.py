@@ -1180,7 +1180,7 @@ def auto_lay_w_model_flat(
     )
     comp = compile_qc(qc_p, cwd=dec["out_dir"], extra_tex_flags=t_flags, fallback_base_mdl=None)
     if not comp["ok"] or not comp["mdl_path"]:
-        raise RuntimeError(f"Ошибка пересборки w_-модели:\n{comp['hint']}\n{comp['log'][-1000:]}")
+        raise RuntimeError(f"Ошибка пересборки w_-модели:\n{comp['hint']}")
 
     final_b, _ = _sanitize_mdl_binary_in_memory(Path(comp["mdl_path"]).read_bytes(), fix_bbox=True, strip_traps=False)
     atomic_write_bytes(out_t, final_b, create_backup=False)

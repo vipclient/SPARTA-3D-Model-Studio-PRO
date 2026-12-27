@@ -6,6 +6,7 @@ import threading
 import traceback
 from typing import Any, Callable
 
+from sparta_studio.app_info import friendly_error, write_error_log
 from sparta_studio.qt_compat import QtCore
 
 QThread = QtCore.QThread
@@ -36,4 +37,5 @@ class StudioWorker(QThread):
             result = self._fn(*self._args, **self._kwargs)
             self.finishedOk.emit(result)
         except Exception as exc:
-            self.failed.emit(f"{exc}\n\n{traceback.format_exc(limit=4)}")
+            write_error_log(getattr(self._fn, "__name__", "operation"), traceback.format_exc())
+            self.failed.emit(friendly_error(exc))

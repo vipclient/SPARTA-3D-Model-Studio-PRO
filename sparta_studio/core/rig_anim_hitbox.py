@@ -39,78 +39,15 @@ def edit_mdl_skeleton(
     target_bone_idx: int = 0,
     offset_xyz: list[float] | None = None,
 ) -> dict[str, Any]:
-    """Edit skeleton hierarchy or rebind vertices across all reference & animation SMDs safely."""
-    src = Path(mdl_path).resolve()
-    work = Path(work_dir).resolve()
-    out_t = Path(out_mdl_path).resolve()
-    out_t.parent.mkdir(parents=True, exist_ok=True)
+    """Edit bones directly in the binary: instant and equally valid for 111-sequence player models."""
+    from sparta_studio.core.mdl_binary_edit import edit_skeleton_binary, ensure_self_contained
 
-    dec = decompile_mdl(src, work / "dec")
-    qc_path: Path = dec["qc_path"]
-    raw_qc = qc_path.read_text(encoding="latin-1", errors="replace")
-    t_flags = extract_texrendermode_flags(raw_qc)
-
-    all_smds = list(dec["out_dir"].glob("*.smd"))
-    if dec["anim_dir"] != dec["out_dir"]:
-        all_smds.extend(dec["anim_dir"].glob("*.smd"))
-
-    old_name = ""
-    for sp in all_smds:
-        smd = parse_smd(sp)
-        if action == "rename" and 0 <= bone_idx < len(smd.nodes):
-            old_name = old_name or smd.nodes[bone_idx].name
-            smd.nodes[bone_idx].name = new_name or smd.nodes[bone_idx].name
-        elif action == "reparent" and 0 <= bone_idx < len(smd.nodes):
-            if parent_idx < bone_idx:
-                smd.nodes[bone_idx].parent = parent_idx
-        elif action == "add":
-            new_id = len(smd.nodes)
-            smd.nodes.append(SmdNode(new_id, new_name or f"bone_{new_id}", min(parent_idx, new_id - 1)))
-            # Append bind pose line to every time frame
-            new_skel: list[str] = []
-            for ln in smd.skeleton_lines:
-                new_skel.append(ln)
-                if ln.strip().startswith("time "):
-                    ox, oy, oz = offset_xyz or [0.0, 0.0, 0.0]
-                    new_skel.append(f"{new_id} {ox:.6f} {oy:.6f} {oz:.6f} 0.000000 0.000000 0.000000")
-            smd.skeleton_lines = new_skel
-        elif action == "rebind":
-            for tri in smd.triangles:
-                for v in tri.verts:
-                    if v.bone == bone_idx:
-                        v.bone = target_bone_idx
-        elif action == "offset_bone" and offset_xyz:
-            dx, dy, dz = offset_xyz
-            updated: list[str] = []
-            for ln in smd.skeleton_lines:
-                parts = ln.strip().split()
-                if len(parts) >= 7 and parts[0].isdigit() and int(parts[0]) == bone_idx:
-                    x, y, z = float(parts[1]) + dx, float(parts[2]) + dy, float(parts[3]) + dz
-                    updated.append(f"{bone_idx} {x:.6f} {y:.6f} {z:.6f} {parts[4]} {parts[5]} {parts[6]}")
-                else:
-                    updated.append(ln)
-            smd.skeleton_lines = updated
-        elif action == "delete" and 0 <= bone_idx < len(smd.nodes) and len(smd.nodes) > 1:
-            fallback = max(0, smd.nodes[bone_idx].parent)
-            if fallback == bone_idx:
-                fallback = 0
-            for tri in smd.triangles:
-                for v in tri.verts:
-                    if v.bone == bone_idx:
-                        v.bone = fallback
-        write_smd(sp, smd)
-
-    # Also update bone name references inside QC ($hbox, $attachment) when renaming
-    qc_updated = raw_qc
-    if action == "rename" and old_name and new_name:
-        qc_updated = qc_updated.replace(f'"{old_name}"', f'"{new_name}"')
-
-    qc_path.write_bytes((sanitize_qc_for_goldsrc(qc_updated, modelname=out_t.name)).replace("\r\n", "\n").encode("latin-1", errors="replace"))
-    comp = compile_qc(qc_path, cwd=dec["out_dir"], extra_tex_flags=t_flags, fallback_base_mdl=src)
-    if not comp["ok"] or not comp["mdl_path"]:
-        raise RuntimeError(f"Ошибка перекомпиляции после правки скелета:\n{comp['hint']}\n{comp['log'][-1500:]}")
-    shutil.copy2(comp["mdl_path"], out_t)
-    return {"mdl_path": str(out_t), "mdl_size": out_t.stat().st_size, "validation": comp["validation"]}
+    src = ensure_self_contained(mdl_path, work_dir) if action in ("add", "delete") else Path(mdl_path).resolve()
+    return edit_skeleton_binary(
+        src, out_mdl_path, action,
+        bone_idx=bone_idx, new_name=new_name, parent_idx=parent_idx,
+        target_bone_idx=target_bone_idx, offset_xyz=offset_xyz,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -174,76 +111,17 @@ def edit_mdl_sequence(
         from sparta_studio.core.validator import validate_file_path
         return {"mdl_path": str(out_t), "mdl_size": out_t.stat().st_size, "validation": validate_file_path(out_t)}
 
-    # Full QC+SMD path for frame trimming or event editing
-    dec = decompile_mdl(src, Path(work_dir) / "dec")
-    qc_path: Path = dec["qc_path"]
-    raw_qc = qc_path.read_text(encoding="latin-1", errors="replace")
-    t_flags = extract_texrendermode_flags(raw_qc)
+    # Trimming and events are patched in the binary too, so 111-sequence player models keep the change
+    from sparta_studio.core.mdl_binary_edit import edit_sequence_binary, ensure_self_contained
 
-    # Locate sequence block #seq_index in QC
-    lines = raw_qc.splitlines()
-    seq_ranges: list[tuple[int, int]] = []
-    i = 0
-    while i < len(lines):
-        if lines[i].strip().lower().startswith("$sequence"):
-            start_i = i
-            depth = lines[i].count("{") - lines[i].count("}")
-            i += 1
-            if depth > 0:
-                while i < len(lines) and depth > 0:
-                    depth += lines[i].count("{") - lines[i].count("}")
-                    i += 1
-            elif i < len(lines) and lines[i].strip().startswith("{"):
-                depth = 0
-                while i < len(lines):
-                    depth += lines[i].count("{") - lines[i].count("}")
-                    i += 1
-                    if depth <= 0:
-                        break
-            seq_ranges.append((start_i, i))
-        else:
-            i += 1
-
-    if not (0 <= seq_index < len(seq_ranges)):
-        raise IndexError("Анимация не найдена в QC.")
-    s0, s1 = seq_ranges[seq_index]
-    block_text = "\n".join(lines[s0:s1])
-
-    # Trim animation SMD frames if requested
+    trim = None
     if trim_start is not None or trim_end is not None:
-        m_ref = re.findall(r'"([^"]+)"', block_text)
-        if len(m_ref) >= 2:
-            anim_rel = m_ref[1]
-            for cand in (dec["out_dir"] / (anim_rel + ".smd"), dec["out_dir"] / anim_rel, dec["anim_dir"] / (Path(anim_rel).stem + ".smd")):
-                if cand.is_file():
-                    nodes, frames = _parse_anim_frames(cand)
-                    a = max(0, int(trim_start or 0))
-                    b = min(len(frames), int(trim_end or len(frames)))
-                    if b > a:
-                        _write_anim_frames(cand, nodes, frames[a:b])
-                    break
-
-    if new_fps and new_fps > 0:
-        eff_fps = new_fps * max(0.1, speed_multiplier)
-        if re.search(r"\bfps\s+[0-9.]+", block_text, re.IGNORECASE):
-            block_text = re.sub(r"\bfps\s+[0-9.]+", f"fps {eff_fps:.2f}", block_text, count=1, flags=re.IGNORECASE)
-        elif "}" in block_text:
-            block_text = block_text.replace("}", f"\tfps {eff_fps:.2f}\n}}", 1)
-
-    if add_event is not None:
-        ev_id, ev_frame, ev_opt = add_event
-        ev_line = f'\t{{ event {ev_id} {ev_frame} "{ev_opt}" }}'
-        if "}" in block_text:
-            idx_r = block_text.rfind("}")
-            block_text = block_text[:idx_r] + ev_line + "\n" + block_text[idx_r:]
-
-    new_lines = lines[:s0] + block_text.splitlines() + lines[s1:]
-    qc_path.write_bytes((sanitize_qc_for_goldsrc("\n".join(new_lines), modelname=out_t.name)).replace("\r\n", "\n").encode("latin-1", errors="replace"))
-    comp = compile_qc(qc_path, cwd=dec["out_dir"], extra_tex_flags=t_flags, fallback_base_mdl=src)
-    if not comp["ok"] or not comp["mdl_path"]:
-        raise RuntimeError(f"Ошибка компиляции анимации:\n{comp['hint']}\n{comp['log'][-1500:]}")
-    shutil.copy2(comp["mdl_path"], out_t)
-    return {"mdl_path": str(out_t), "mdl_size": out_t.stat().st_size, "validation": comp["validation"]}
+        src = ensure_self_contained(src, work_dir)
+        trim = (int(trim_start or 0), int(trim_end or 10**6))
+    return edit_sequence_binary(
+        src, out_t, seq_index, trim=trim, add_event=add_event, loop=loop,
+        fps=new_fps * max(0.1, speed_multiplier) if new_fps and new_fps > 0 else None,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -350,7 +228,7 @@ def update_hitboxes_or_attachments_qc(
         copy_hitboxes=(hitboxes is not None),
     )
     if not comp["ok"] or not comp["mdl_path"]:
-        raise RuntimeError(f"Ошибка компиляции хитбоксов/attachments:\n{comp['hint']}\n{comp['log'][-1500:]}")
+        raise RuntimeError(f"Ошибка компиляции хитбоксов/attachments:\n{comp['hint']}")
     shutil.copy2(comp["mdl_path"], out_t)
     return {"mdl_path": str(out_t), "mdl_size": out_t.stat().st_size, "validation": comp["validation"]}
 

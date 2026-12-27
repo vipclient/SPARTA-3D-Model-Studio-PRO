@@ -43,7 +43,7 @@ STRINGS: dict[str, dict[str, str]] = {
     "menu_server": {"ru": "Сервер и AMXX", "en": "Server & AMXX"},
     "menu_settings": {"ru": "Настройки", "en": "Settings"},
     # Dock titles
-    "dock_scene": {"ru": "Модель и Текстуры", "en": "Model & Textures"},
+    "dock_scene": {"ru": "Модель и текстуры", "en": "Model & Textures"},
     "dock_inspector": {"ru": "Инструменты", "en": "Tools"},
     "dock_timeline": {"ru": "Анимация", "en": "Timeline"},
     # Tabs

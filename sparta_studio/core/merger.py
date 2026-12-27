@@ -695,7 +695,7 @@ def merge_models(
     assert last is not None
     comp = last["compile"]
     if not comp["ok"] or not comp["mdl_path"]:
-        raise RuntimeError(f"Ошибка компиляции объединённого MDL:\n{comp['hint']}\n{comp['log'][-1800:]}")
+        raise RuntimeError(f"Ошибка компиляции объединённого MDL:\n{comp['hint']}")
 
     shutil.copy2(comp["mdl_path"], out_target)
     return {
@@ -749,7 +749,7 @@ def _merge_skinfamilies_only(base_path: Path, specs: list[dict[str, Any]], work:
     qc_f.write_bytes((qc_txt).replace("\r\n", "\n").encode("latin-1", errors="replace"))
     comp = compile_qc(qc_f, cwd=base_dec["out_dir"], extra_tex_flags=t_flags, fallback_base_mdl=base_path)
     if not comp["ok"] or not comp["mdl_path"]:
-        raise RuntimeError(f"Ошибка компиляции SkinFamilies:\n{comp['hint']}\n{comp['log'][-1500:]}")
+        raise RuntimeError(f"Ошибка компиляции SkinFamilies:\n{comp['hint']}")
     shutil.copy2(comp["mdl_path"], out_target)
     return {
         "mdl_path": str(out_target),
@@ -824,7 +824,7 @@ def extract_submodel_to_standalone_mdl(
     qc_f.write_bytes(("\n".join(qc_lines) + "\n").replace("\r\n", "\n").encode("latin-1", errors="replace"))
     comp = compile_qc(qc_f, cwd=dec["out_dir"], extra_tex_flags=t_flags, fallback_base_mdl=src)
     if not comp["ok"] or not comp["mdl_path"]:
-        raise RuntimeError(f"Ошибка извлечения скина:\n{comp['hint']}\n{comp['log'][-1500:]}")
+        raise RuntimeError(f"Ошибка извлечения скина:\n{comp['hint']}")
     shutil.copy2(comp["mdl_path"], out_t)
     return {"mdl_path": str(out_t), "mdl_size": out_t.stat().st_size, "validation": comp["validation"]}
 

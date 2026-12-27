@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import ast
 import compileall
+import re
 import sys
 import tempfile
 import time
@@ -85,6 +87,29 @@ HL_WAD = STEAM_CSTRIKE.parent / "valve" / "halflife.wad"
 KNIFE_DIR = ROOT.parent / "test" / "kompilator" / "модели"
 
 
+def _buttons_without_action(rel: str) -> list[str]:
+    """Buttons of a UI module that nothing is connected to: ``x = QPushButton(...)`` needs a handler, toggle or menu for ``x``."""
+    src = (ROOT / rel).read_text(encoding="utf-8")
+    lines = src.split("\n")
+    looped = " ".join(re.findall(r"for \w+(?:, \w+)* in \((.*)\):\s*\n\s*\w+\.(?:clicked|toggled)\.connect\(", src))
+    dead = []
+    for fn in [n for n in ast.walk(ast.parse(src)) if isinstance(n, ast.FunctionDef)]:
+        body = "\n".join(lines[fn.lineno - 1:fn.end_lineno])
+        for node in ast.walk(fn):
+            if not (isinstance(node, ast.Assign) and isinstance(node.value, ast.Call)):
+                continue
+            if getattr(node.value.func, "id", getattr(node.value.func, "attr", "")) not in ("QPushButton", "QToolButton", "ColorButton", "_toggle_button"):
+                continue
+            target = node.targets[0]
+            name = target.id if isinstance(target, ast.Name) else f"self.{getattr(target, 'attr', '?')}"
+            wired = rf"{re.escape(name)}\.(clicked\.connect|toggled\.connect|setMenu)\(|\.addButton\({re.escape(name)}\b"
+            if re.search(rf"\breturn {re.escape(name)}\b", body) or re.search(rf"{re.escape(name)}\b", looped):
+                continue  # a factory (its callers are checked instead) or a group connected in a loop
+            if not re.search(wired, src if name.startswith("self.") else body):
+                dead.append(f"{rel}:{node.lineno} {name}")
+    return dead
+
+
 def _check(label: str, fn) -> tuple[bool, str]:
     t0 = time.perf_counter()
     try:
@@ -119,8 +144,7 @@ def main() -> int:
         def t_static():
             assert compileall.compile_dir(str(ROOT / "sparta_studio"), quiet=1, force=True)
             for rel in ("sparta_studio/ui/main_window.py", "sparta_studio/ui/dialogs.py"):
-                s = (ROOT / rel).read_text(encoding="utf-8")
-                assert s.count("QPushButton(") == s.count(".clicked.connect("), f"Button mismatch in {rel}"
+                assert not _buttons_without_action(rel), f"Buttons without action: {_buttons_without_action(rel)}"
             return "All Python modules compiled; 100% buttons wired"
         run("01. Static Audit + Button Wiring", t_static)
 

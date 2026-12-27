@@ -6,6 +6,7 @@ fast_simplification>=0.1.12
 trimesh>=4.6
 scipy>=1.14
 psutil>=6.0
+paramiko>=3.5
 imageio>=2.35
 pycollada>=0.8
 networkx>=3.3

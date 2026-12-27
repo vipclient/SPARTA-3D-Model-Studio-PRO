@@ -16,7 +16,9 @@ from typing import Any
 import numpy as np
 from PIL import Image
 
-from sparta_studio.app_info import APP_VERSION
+from sparta_studio.theme import set_qss
+from sparta_studio.ui.kit import ColorButton, StudioDialog, set_button_text
+from sparta_studio.app_info import friendly_error, APP_VERSION
 from sparta_studio.core.mdl_v10 import MdlModel
 from sparta_studio.core.v13_tools import find_reference_player_models
 from sparta_studio.core.v16_tools import AMXX_ACCESS_FLAGS, CS16_WEAPONS, compile_amxx_sma, find_local_amxxpc
@@ -95,7 +97,7 @@ def _open_folder_in_os(path: Path) -> None:
 # 1. FEATURE #1: Decal3DProjectorDialog (Seamless 3D PNG Projector onto .mdl)
 # ===========================================================================
 
-class Decal3DProjectorDialog(QDialog):
+class Decal3DProjectorDialog(StudioDialog):
     """Project ANY PNG/JPG/WEBP directly onto a 3D CS 1.6 model across UV seams & multiple textures."""
 
     previewCanvasesReady = Signal(dict, str)  # (canvases {tex_idx: rgba}, material_key)
@@ -143,11 +145,7 @@ class Decal3DProjectorDialog(QDialog):
 
         lay = QVBoxLayout(self)
         lay.setSpacing(8)
-        lay.addWidget(_step_banner(
-            "🎯 3D-Проекция PNG работает даже на самых кривых UV-развёртках: выберите/перетащите PNG, "
-            "укажите зону на модели (или кликните точку в 3D), отрегулируйте размер/поворот/обёртку "
-            "— и студия бесшовно проецирует картинку через все швы UV и даже сразу на несколько текстур!"
-        ))
+        lay.addWidget(_step_banner("Проецирует PNG на модель сквозь швы развёртки, в том числе на несколько текстур сразу. Выберите картинку, зону на модели, размер и поворот."))
 
         cols = QHBoxLayout()
         cols.setSpacing(10)
@@ -159,7 +157,7 @@ class Decal3DProjectorDialog(QDialog):
         self.lblStampPrev = QLabel("Выберите или перетащите картинку\n(логотип, руна, шрам, плазма, граффити)")
         self.lblStampPrev.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lblStampPrev.setMinimumSize(290, 210)
-        self.lblStampPrev.setStyleSheet("background: #0F141D; border: 1px dashed #394A66; border-radius: 7px; color: #9BB0CE;")
+        set_qss(self.lblStampPrev, "background: #0F141D; border: 1px dashed #394A66; border-radius: 7px; color: #9BB0CE;")
         vi.addWidget(self.lblStampPrev, 1)
 
         img_row = QHBoxLayout()
@@ -198,7 +196,7 @@ class Decal3DProjectorDialog(QDialog):
 
         self.lblProjStats = QLabel("Ожидает выбора картинки PNG...")
         self.lblProjStats.setWordWrap(True)
-        self.lblProjStats.setStyleSheet("color: #F0BA49; font-size: 11.5px; padding: 4px;")
+        set_qss(self.lblProjStats, "color: #F0BA49; font-size: 11.5px; padding: 4px;")
         left.addWidget(self.lblProjStats)
         cols.addLayout(left, 2)
 
@@ -330,7 +328,7 @@ class Decal3DProjectorDialog(QDialog):
             with Image.open(path) as im:
                 self._src_pil = im.convert("RGBA").copy()
         except Exception as ex:
-            QMessageBox.warning(self, "Ошибка картинки", str(ex))
+            QMessageBox.warning(self, "Ошибка картинки", friendly_error(ex))
             return
         self._rebuild_stamp_and_project()
 
@@ -399,8 +397,8 @@ class Decal3DProjectorDialog(QDialog):
         self._last_canvases = res["canvases"]
         if res["ok"]:
             self.lblProjStats.setText(
-                f"3D-проекция готова! Задето текстур: {len(res['affected_textures'])} | "
-                f"Треугольников: {res['hit_tris']} | Пикселей: {res['painted_pixels']} — смотрите живое 3D в главном окне!"
+                f"3D-проекция готова. Задето текстур: {len(res['affected_textures'])} | "
+                f"Треугольников: {res['hit_tris']} | Пикселей: {res['painted_pixels']} — смотрите живое 3D в главном окне."
             )
             self._emit_live_preview()
         else:
@@ -433,8 +431,8 @@ class Decal3DProjectorDialog(QDialog):
         def _done(res: dict[str, Any]) -> None:
             self.mdlUpdated.emit(res["mdl_path"])
             QMessageBox.information(
-                self, "3D-проекция вшита!",
-                f"Готово! Модель сохранена:\n{res['mdl_path']} ({res['mdl_size'] // 1024} КБ)\n"
+                self, "3D-проекция вшита",
+                f"Готово. Модель сохранена:\n{res['mdl_path']} ({res['mdl_size'] // 1024} КБ)\n"
                 f"Текстур в модели: {res['texture_count']}",
             )
             self.accept()
@@ -452,7 +450,7 @@ class Decal3DProjectorDialog(QDialog):
 # 2. FEATURE #2: AnimatedGlowDialog (Living Plasma SkinFamilies + +0..+9 + ReAPI)
 # ===========================================================================
 
-class AnimatedGlowDialog(QDialog):
+class AnimatedGlowDialog(StudioDialog):
     """Turn any overlay/model texture into a looping animated glow (SkinFamilies .mdl + +0..+9 .wad + ReAPI .sma)."""
 
     mdlUpdated = Signal(str)
@@ -471,11 +469,7 @@ class AnimatedGlowDialog(QDialog):
 
         lay = QVBoxLayout(self)
         lay.setSpacing(8)
-        lay.addWidget(_step_banner(
-            "🌊 Создайте живую переливающуюся плазму, пульсирующий неон, огонь или RGB-перелив без studiomdl.exe! "
-            "Студия сгенерирует 4–16 кадров SkinFamilies (pev_skin) — причём все остальные текстуры модели останутся в 1 копии, "
-            "а рядом вы в 1 клик получите готовый плагин AMXX 1.10 + ReAPI или анимированный баннер +0..+9 для карты!"
-        ))
+        lay.addWidget(_step_banner("Создаёт анимированную текстуру: плазму, неон, огонь или перелив. Кадры хранятся в SkinFamilies, остальные текстуры не дублируются. Рядом можно получить плагин или баннер для карты."))
 
         cols = QHBoxLayout()
         cols.setSpacing(10)
@@ -490,7 +484,7 @@ class AnimatedGlowDialog(QDialog):
         if mdl and mdl.textures:
             for ti, t in enumerate(mdl.textures):
                 is_ovl = t.name.lower().lstrip("{").startswith("ovl_")
-                mark = "🔥 [Слой] " if is_ovl else ""
+                mark = "[Слой] " if is_ovl else ""
                 self.cbTex.addItem(f"{mark}[{ti}] {t.name} ({t.width}×{t.height})", ti)
                 if is_ovl and best_idx == 0:
                     best_idx = ti
@@ -508,13 +502,13 @@ class AnimatedGlowDialog(QDialog):
 
         self.lblEffHint = QLabel(ANIM_GLOW_EFFECTS["plasma_pulse"]["hint_ru"])
         self.lblEffHint.setWordWrap(True)
-        self.lblEffHint.setStyleSheet("color: #96ABC7; font-size: 11px;")
+        set_qss(self.lblEffHint, "color: #96ABC7; font-size: 11px;")
         sf.addRow(self.lblEffHint)
 
         col_row = QHBoxLayout()
-        self.btnCol1 = QPushButton("Цвет 1: #00F0FF")
+        self.btnCol1 = ColorButton("Цвет 1: #00F0FF")
         self.btnCol1.clicked.connect(lambda: self._pick_color(1))
-        self.btnCol2 = QPushButton("Цвет 2: #4D6BFF")
+        self.btnCol2 = ColorButton("Цвет 2: #4D6BFF")
         self.btnCol2.clicked.connect(lambda: self._pick_color(2))
         col_row.addWidget(self.btnCol1); col_row.addWidget(self.btnCol2)
         sf.addRow("Палитра:", col_row)
@@ -582,7 +576,7 @@ class AnimatedGlowDialog(QDialog):
         self.lblAnimPreview = QLabel("Генерация кадров...")
         self.lblAnimPreview.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lblAnimPreview.setMinimumSize(360, 340)
-        self.lblAnimPreview.setStyleSheet("background: #070A10; border: 1px solid #2A384F; border-radius: 8px;")
+        set_qss(self.lblAnimPreview, "background: #070A10; border: 1px solid #2A384F; border-radius: 8px;")
         vp.addWidget(self.lblAnimPreview, 1)
 
         ctl = QHBoxLayout()
@@ -590,7 +584,7 @@ class AnimatedGlowDialog(QDialog):
         self.btnPlay.setCheckable(True)
         self.btnPlay.clicked.connect(self._toggle_play)
         self.lblFrameNum = QLabel("Кадр: 1 / 8")
-        self.lblFrameNum.setStyleSheet("color: #F0BA49; font-weight: 600;")
+        set_qss(self.lblFrameNum, "color: #F0BA49; font-weight: 600;")
         ctl.addWidget(self.btnPlay)
         ctl.addStretch(1)
         ctl.addWidget(self.lblFrameNum)
@@ -684,7 +678,7 @@ class AnimatedGlowDialog(QDialog):
             self._play_idx = 0
             self._tick_preview()
         except Exception as ex:
-            QMessageBox.warning(self, "Ошибка импорта анимации", str(ex))
+            QMessageBox.warning(self, "Ошибка импорта анимации", friendly_error(ex))
 
     def _regenerate_frames(self) -> None:
         if self._imported_media:
@@ -710,10 +704,10 @@ class AnimatedGlowDialog(QDialog):
     def _toggle_play(self) -> None:
         if self.btnPlay.isChecked():
             self._anim_timer.stop()
-            self.btnPlay.setText("▶ Играть")
+            set_button_text(self.btnPlay, "▶ Играть")
         else:
             self._anim_timer.start()
-            self.btnPlay.setText("⏸ Пауза")
+            set_button_text(self.btnPlay, "⏸ Пауза")
 
     def _tick_preview(self) -> None:
         if not self._frames:
@@ -744,11 +738,11 @@ class AnimatedGlowDialog(QDialog):
         def _done(res: dict[str, Any]) -> None:
             self.mdlUpdated.emit(res["mdl_path"])
             QMessageBox.information(
-                self, "Живая анимация вшита!",
-                f"Успешно создано {res['skinfamilies']} кадров SkinFamilies (pev_skin 0..{res['skinfamilies']-1})!\n"
+                self, "Живая анимация вшита",
+                f"Успешно создано {res['skinfamilies']} кадров SkinFamilies (pev_skin 0..{res['skinfamilies']-1}).\n"
                 f"Файл: {res['mdl_path']} ({res['mdl_size'] // 1024} КБ)\n"
                 f"Утечек синей каймы #0000FF: {res['blue_halo_leaks']}\n\n"
-                "Теперь нажмите «Сохранить плагин ReAPI», чтобы анимация плавно играла на сервере CS 1.6!",
+                "Теперь нажмите «Сохранить плагин ReAPI», чтобы анимация плавно играла на сервере CS 1.6.",
             )
 
         _run_async_dlg(
@@ -776,10 +770,10 @@ class AnimatedGlowDialog(QDialog):
         if find_local_amxxpc() is not None:
             cres = compile_amxx_sma(out_p)
             if cres.get("ok"):
-                msg += f"\n\n✅ Успешно скомпилирован .amxx:\n{cres.get('amxx_path', '')}"
+                msg += f"\n\nУспешно скомпилирован .amxx:\n{cres.get('amxx_path', '')}"
             else:
-                msg += f"\n\n⚠️ Компиляция amxxpc:\n{cres.get('output', '')[:400]}"
-        QMessageBox.information(self, "Плагин ReAPI готов!", msg)
+                msg += f"\n\nКомпиляция amxxpc:\n{cres.get('output', '')[:400]}"
+        QMessageBox.information(self, "Плагин ReAPI готов", msg)
 
     def _export_wad(self) -> None:
         if not self._frames:
@@ -789,10 +783,10 @@ class AnimatedGlowDialog(QDialog):
             return
         res = build_animated_bsp_banner_wad(self._frames[:10], "sparta_fx", out_p, target_w=256, target_h=128)
         QMessageBox.information(
-            self, "WAD создан!",
-            f"Анимированный WAD готов ({res['num_frames']} кадров: {', '.join(res['frame_names'])})!\n"
+            self, "WAD создан",
+            f"Анимированный WAD готов ({res['num_frames']} кадров: {', '.join(res['frame_names'])}).\n"
             f"Файл: {res['wad_path']} ({res['wad_size'] // 1024} КБ)\n"
-            "В CS 1.6 текстуры с префиксом +0..+9 анимируются движком автоматически без плагинов!",
+            "В CS 1.6 текстуры с префиксом +0..+9 анимируются движком автоматически без плагинов.",
         )
 
 
@@ -800,7 +794,7 @@ class AnimatedGlowDialog(QDialog):
 # 3. FEATURE #4: WeaponPackBuilderDialog (All-in-One Custom Weapon Pack)
 # ===========================================================================
 
-class WeaponPackBuilderDialog(QDialog):
+class WeaponPackBuilderDialog(StudioDialog):
     """Unified step-by-step builder: v_/p_/w_ + auto WAV sounds + HUD .spr/.txt + ReAPI .sma/.amxx + ZIP."""
 
     def __init__(self, current_mdl: MdlModel | None = None, parent=None) -> None:
@@ -814,11 +808,7 @@ class WeaponPackBuilderDialog(QDialog):
 
         lay = QVBoxLayout(self)
         lay.setSpacing(8)
-        lay.addWidget(_step_banner(
-            "🔫 Соберите готовый VIP / кастомный ствол для сервера CS 1.6 за 1 минуту: "
-            "модели v_/p_/w_, авто-конвертация любых MP3/WAV в GoldSrc 22050 Hz Mono, HUD-иконка (.spr + weapon_*.txt), "
-            "готовый ReAPI-плагин (урон, обойма, цена, скорострельность, анимация свечения) и архив cstrike/!"
-        ))
+        lay.addWidget(_step_banner("Собирает оружие для сервера целиком: модели v_, p_, w_, звуки, HUD-иконку, плагин ReAPI и архив cstrike/."))
 
         cols = QHBoxLayout()
         cols.setSpacing(10)
@@ -866,7 +856,7 @@ class WeaponPackBuilderDialog(QDialog):
         f1.addRow("Задержка выстрела:", self.spRate)
 
         self.spAnimFps = QDoubleSpinBox(); self.spAnimFps.setRange(0.0, 16.0); self.spAnimFps.setSingleStep(1.0); self.spAnimFps.setValue(8.0)
-        self.spAnimFps.setToolTip("Если в v_ модели есть SkinFamilies > 1 (живая плазма), плагин будет плавно их анимировать!")
+        self.spAnimFps.setToolTip("Если в v_ модели есть SkinFamilies > 1 (живая плазма), плагин будет плавно их анимировать.")
         f1.addRow("FPS анимации скина:", self.spAnimFps)
 
         cols.addWidget(gb_set, 2)
@@ -914,7 +904,7 @@ class WeaponPackBuilderDialog(QDialog):
         hud_row = QHBoxLayout()
         self.chkGenHud = QCheckBox("Создать HUD-спрайт (.spr + weapon_*.txt)")
         self.chkGenHud.setChecked(True)
-        self.btnHudCol = QPushButton("Цвет HUD: #00F0FF")
+        self.btnHudCol = ColorButton("Цвет HUD: #00F0FF")
         self.btnHudCol.clicked.connect(self._pick_hud_color)
         hud_row.addWidget(self.chkGenHud, 1)
         hud_row.addWidget(self.btnHudCol)
@@ -1011,20 +1001,20 @@ class WeaponPackBuilderDialog(QDialog):
             self._last_out_dir = Path(res["out_dir"])
             self.btnOpenFolder.setEnabled(True)
             lines = [
-                f"✅ Пак оружия успешно собран: {res['out_dir']}",
+                f"Пак оружия успешно собран: {res['out_dir']}",
                 f"Создано файлов в cstrike/: {len(res['created_files'])}",
                 *[f"  • {p}" for p in res["created_files"]],
             ]
             if res["zip_path"]:
-                lines.append(f"\n📦 ZIP-архив: {res['zip_path']}")
+                lines.append(f"\nZIP-архив: {res['zip_path']}")
             comp = res["compile"]
             if comp["attempted"]:
                 if comp["ok"]:
-                    lines.append(f"\n🔌 AMXX 1.10 + ReAPI скомпилирован БЕЗ ОШИБОК: {comp['amxx_path']}")
+                    lines.append(f"\nAMXX 1.10 + ReAPI скомпилирован без ошибок: {comp['amxx_path']}")
                 else:
-                    lines.append(f"\n⚠️ Предупреждение компиляции amxxpc:\n{comp['output']}")
+                    lines.append(f"\nПредупреждение компиляции amxxpc:\n{comp['output']}")
             else:
-                lines.append(f"\nℹ️ Исходник .sma готов (amxxpc не найден рядом): {res['sma_path']}")
+                lines.append(f"\nИсходник .sma готов (amxxpc не найден рядом): {res['sma_path']}")
             if res["warnings"]:
                 lines.append("\nЗамечания проверки:\n" + "\n".join(f"  - {w}" for w in res["warnings"]))
             self.txtLog.setPlainText("\n".join(lines))
@@ -1040,7 +1030,7 @@ class WeaponPackBuilderDialog(QDialog):
 # 4. FEATURE #5: CsoAdapterDialog (CSO / CS:CZ / CS:GO / Mixamo -> CS 1.6)
 # ===========================================================================
 
-class CsoAdapterDialog(QDialog):
+class CsoAdapterDialog(StudioDialog):
     """1-click diagnostic + Auto-Rig Player Transplant (55 bones / 111 anims / 21 hitboxes) + CSO Weapon Fixer."""
 
     mdlUpdated = Signal(str)
@@ -1055,11 +1045,7 @@ class CsoAdapterDialog(QDialog):
 
         lay = QVBoxLayout(self)
         lay.setSpacing(8)
-        lay.addWidget(_step_banner(
-            "🧬 Авто-адаптер для моделей из CSO, CS:CZ, Sven Co-op, CS:GO и Mixamo (.mdl / .glb / .obj / .fbx): "
-            "пересаживает игрока на 55-костный скелет CS 1.6 (все 111 анимаций + 21 честный хитбокс), "
-            "сжимает текстуры до ≤512×512, вшивает *T.mdl, разбивает >2048 вершин и чинит звуки event 5004!"
-        ))
+        lay.addWidget(_step_banner("Пересаживает модель игрока из CSO, CS:CZ, Sven Co-op, CS:GO или Mixamo на скелет CS 1.6, сжимает текстуры, вшивает *T.mdl и исправляет звуки."))
 
         top = QHBoxLayout()
         self.edSrc = QLineEdit()
@@ -1077,10 +1063,11 @@ class CsoAdapterDialog(QDialog):
 
         # Diagnostic Table
         self.lblSummary = QLabel("Выберите файл модели выше — студия мгновенно покажет все несовместимости с CS 1.6.")
-        self.lblSummary.setStyleSheet("color: #F0BA49; font-weight: 600; padding: 4px;")
+        set_qss(self.lblSummary, "color: #F0BA49; font-weight: 600; padding: 4px;")
         lay.addWidget(self.lblSummary)
 
         self.tblDiag = QTableWidget(0, 2)
+        self.tblDiag.setProperty("emptyText", "Выберите модель для проверки")
         self.tblDiag.setHorizontalHeaderLabels(["Статус", "Диагностика совместимости со Steam CS 1.6"])
         self.tblDiag.verticalHeader().setVisible(False)
         self.tblDiag.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
@@ -1219,8 +1206,8 @@ class CsoAdapterDialog(QDialog):
         def _done(res: dict[str, Any]) -> None:
             self.mdlUpdated.emit(res["mdl_path"])
             QMessageBox.information(
-                self, "Игрок адаптирован под CS 1.6!",
-                f"Готово! Файл: {res['mdl_path']} ({res['mdl_size'] // 1024} КБ)\n"
+                self, "Игрок адаптирован под CS 1.6",
+                f"Готово. Файл: {res['mdl_path']} ({res['mdl_size'] // 1024} КБ)\n"
                 f"Эталонный скелет: {res['ref_skeleton']} ({res['bones_total']} костей)\n"
                 f"Перенесено анимаций: {res['sequences_count']} | Хитбоксов: {res['hitboxes_count']}\n"
                 f"Чанков геометрии (<=2044 верш.): {res['bodyparts_chunks']} | Полигонов: {res['total_tris']} | Масштаб: x{res['scale_applied']}",
@@ -1250,8 +1237,8 @@ class CsoAdapterDialog(QDialog):
         def _done(res: dict[str, Any]) -> None:
             self.mdlUpdated.emit(res["mdl_path"])
             QMessageBox.information(
-                self, "Оружие исправлено под CS 1.6!",
-                f"Готово! Файл: {res['mdl_path']} ({res['mdl_size'] // 1024} КБ)\n"
+                self, "Оружие исправлено под CS 1.6",
+                f"Готово. Файл: {res['mdl_path']} ({res['mdl_size'] // 1024} КБ)\n"
                 f"Вшито *T.mdl текстур: {res['embedded_t_mdl']} | Сжато >512px текстур: {res['resized_textures']}\n"
                 f"Разбито >2048-верш. чанков: {res['chunks_split']} | Переназначено звуков event 5004: {res['remapped_events']}",
             )

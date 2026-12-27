@@ -37,7 +37,7 @@ from sparta_studio.core.v30_sound_studio import decode_video_frames_media_founda
 
 CROSSHAIR_PRESETS: dict[str, dict[str, Any]] = {
     "csgo_classic": {
-        "name_ru": "🎯 CS:GO Классический крест (зелёный)",
+        "name_ru": "Крест CS:GO",
         "style": "cross",
         "size": 64,
         "length": 9,
@@ -49,7 +49,7 @@ CROSSHAIR_PRESETS: dict[str, dict[str, Any]] = {
         "tex_format": 3,
     },
     "red_dot": {
-        "name_ru": "🔴 Точка Red-Dot (прицел в голову)",
+        "name_ru": "Точка",
         "style": "dot",
         "size": 64,
         "length": 4,
@@ -61,7 +61,7 @@ CROSSHAIR_PRESETS: dict[str, dict[str, Any]] = {
         "tex_format": 3,
     },
     "esports_circle": {
-        "name_ru": "💠 Киберспорт Круг + Крест (циан)",
+        "name_ru": "Круг и крест",
         "style": "circle_cross",
         "size": 64,
         "length": 8,
@@ -73,7 +73,7 @@ CROSSHAIR_PRESETS: dict[str, dict[str, Any]] = {
         "tex_format": 3,
     },
     "sparta_gold": {
-        "name_ru": "👑 SPARTA Золотой тактический",
+        "name_ru": "SPARTA",
         "style": "circle_cross",
         "size": 64,
         "length": 10,
@@ -85,7 +85,7 @@ CROSSHAIR_PRESETS: dict[str, dict[str, Any]] = {
         "tex_format": 3,
     },
     "awp_pro_scope": {
-        "name_ru": "🔭 Снайперская сетка AWP / Scout (Тонкая)",
+        "name_ru": "AWP, тонкая",
         "style": "awp_scope",
         "size": 256,
         "length": 115,
@@ -97,7 +97,7 @@ CROSSHAIR_PRESETS: dict[str, dict[str, Any]] = {
         "tex_format": 3,
     },
     "awp_neon_scope": {
-        "name_ru": "⚡ Снайперская сетка AWP Неон (Циан/Золото)",
+        "name_ru": "AWP, неон",
         "style": "awp_scope",
         "size": 256,
         "length": 115,

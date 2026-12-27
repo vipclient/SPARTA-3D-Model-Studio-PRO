@@ -1841,6 +1841,11 @@ class GoldSrcGLViewport(QOpenGLWidget):
         if arr is None or len(arr) < 6:
             return
         n_verts = len(arr) // 6
+        if not is_static_grid:
+            # Some AMD drivers overflow a full channel when lines overlap: yellow bones turned green
+            arr = np.array(arr, dtype=np.float32).reshape(-1, 6)
+            np.minimum(arr[:, 3:], 0.96, out=arr[:, 3:])
+            arr = arr.ravel()
         if self._renderer_mode == "fixed_gl11":
             if bool(GL.glUseProgram):
                 GL.glUseProgram(0)
@@ -2627,6 +2632,7 @@ class GoldSrcGLViewport(QOpenGLWidget):
         target_h: int = 128,
         auto_crop: bool = True,
         single_angle: bool = False,
+        progress=None,
     ) -> list[Image.Image]:
         """
         v2.0.0 Feature 2: Render the currently loaded 3D model into crisp transparent RGBA sprite frames
@@ -2678,6 +2684,8 @@ class GoldSrcGLViewport(QOpenGLWidget):
                 return arr[..., :3].astype(np.float32)
 
             for i in range(n):
+                if progress is not None:
+                    progress(i, n)
                 if not single_angle:
                     self.cam_yaw = start_yaw + (2.0 * math.pi * i) / float(n)
                 # Dual-background matting: exact alpha = 1 - (I_white - I_black) / 255

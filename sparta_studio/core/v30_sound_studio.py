@@ -28,34 +28,34 @@ from sparta_studio.app_info import atomic_write_bytes
 
 GOLDSRC_SOUND_PRESETS: dict[str, dict[str, Any]] = {
     "roundsound": {
-        "name_ru": "🎵 Музыка конца раунда (Roundsound · 7 сек)",
+        "name_ru": "Музыка конца раунда",
         "sample_rate": 22050,
         "bits": 16,
         "normalize_db": -1.5,
         "fade_in_ms": 200,
         "fade_out_ms": 800,
         "max_sec": 7.0,
-        "hint_ru": "Оптимально для музыки в конце раунда CS 1.6: 22050 Hz Mono 16-bit, ровная громкость, мягкий вход и затухание.",
+        "hint_ru": "Первые 7 секунд, 22050 Гц, 16 бит, ровная громкость, мягкое начало и затухание.",
     },
     "weapon_sfx": {
-        "name_ru": "🔫 Звук оружия / UI / Killstreak (Чёткий)",
+        "name_ru": "Оружие и интерфейс",
         "sample_rate": 22050,
         "bits": 16,
         "normalize_db": -1.0,
         "fade_in_ms": 0,
         "fade_out_ms": 20,
         "max_sec": 0.0,
-        "hint_ru": "Максимальное качество для выстрелов, ножа, Headshot / Double Kill и меню (22050 Hz Mono 16-bit PCM).",
+        "hint_ru": "Лучшее качество для выстрелов, ножа, Headshot и меню: 22050 Гц, 16 бит, весь отрезок.",
     },
     "fastdl_lite": {
-        "name_ru": "⚡ Ультра-лёгкий FastDL (11025 Hz · 8-bit)",
+        "name_ru": "Лёгкий файл для FastDL",
         "sample_rate": 11025,
         "bits": 8,
         "normalize_db": -2.0,
         "fade_in_ms": 50,
         "fade_out_ms": 250,
         "max_sec": 0.0,
-        "hint_ru": "Вес файла в 4 раза меньше! Идеально для длинных приветствий, радиокоманд и быстрой скачки FastDL.",
+        "hint_ru": "Вес в 4 раза меньше: 11025 Гц, 8 бит. Для длинных приветствий и радиокоманд.",
     },
 }
 
@@ -649,25 +649,34 @@ def batch_convert_folder_to_goldsrc_wav(
     in_dir: str | Path,
     out_dir: str | Path,
     preset_key: str = "roundsound",
+    overrides: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Batch convert all MP3/WAV/M4A/WMA/OGG/FLAC tracks in a folder to CS 1.6 GoldSrc WAV."""
+    """Batch convert all MP3/WAV/M4A/WMA/OGG/FLAC tracks in a folder to CS 1.6 GoldSrc WAV.
+
+    ``overrides`` replaces fields of the preset (``sample_rate``, ``bits``, ``gain_db``, fades). Source files are never overwritten.
+    """
     src_d = Path(in_dir).resolve()
     dst_d = Path(out_dir).resolve()
     dst_d.mkdir(parents=True, exist_ok=True)
-    cfg = GOLDSRC_SOUND_PRESETS.get(preset_key, GOLDSRC_SOUND_PRESETS["roundsound"])
+    cfg = {**GOLDSRC_SOUND_PRESETS.get(preset_key, GOLDSRC_SOUND_PRESETS["roundsound"]), **(overrides or {})}
     exts = {".wav", ".mp3", ".m4a", ".wma", ".aac", ".ogg", ".flac"}
     files = sorted(f for f in src_d.iterdir() if f.is_file() and f.suffix.lower() in exts)
     ok_list: list[str] = []
     err_list: list[str] = []
+    taken = {f.name.lower() for f in files} if src_d == dst_d else set()
     for f in files:
         try:
             dec = decode_audio_file(f)
             t_end = min(dec["duration_sec"], float(cfg["max_sec"])) if cfg["max_sec"] > 0.1 else 0.0
-            out_w = dst_d / f"{f.stem}.wav"
+            name = f"{f.stem}.wav"
+            if name.lower() in taken:
+                name = f"{f.stem}_{f.suffix[1:].lower()}_cs16.wav"
+            taken.add(name.lower())
+            out_w = dst_d / name
             process_audio_to_goldsrc_wav(
                 dec["samples"], dec["sample_rate"], out_w,
                 target_sr=int(cfg["sample_rate"]), bits=int(cfg["bits"]),
-                trim_start_sec=0.0, trim_end_sec=t_end,
+                trim_start_sec=0.0, trim_end_sec=t_end, gain_db=float(cfg.get("gain_db", 0.0)),
                 normalize_db=cfg["normalize_db"],
                 fade_in_ms=int(cfg["fade_in_ms"]), fade_out_ms=int(cfg["fade_out_ms"]),
             )

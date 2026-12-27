@@ -22,7 +22,10 @@ import numpy as np
 from OpenGL import GL
 from PIL import Image
 
-from sparta_studio.app_info import discover_tools
+from sparta_studio.theme import set_qss, token
+from sparta_studio.ui.icons import get_icon
+from sparta_studio.ui.kit import ColorButton, PresetBar, StudioDialog, set_button_text
+from sparta_studio.app_info import friendly_error, discover_tools
 from sparta_studio.core.mdl_v10 import MdlModel, parse_mdl
 from sparta_studio.core.v16_tools import compile_amxx_sma, find_local_amxxpc
 from sparta_studio.core.v19_sprite_studio import SPRITE_BG_MODES, compose_sprite_preview_on_bg
@@ -96,7 +99,6 @@ from sparta_studio.core.v30_sound_studio import (
     decode_audio_file,
     inspect_goldsrc_wav,
     process_audio_to_goldsrc_wav,
-    render_waveform_image,
 )
 from sparta_studio.core.v31_overlay_mesh import (
     OVERLAY_BRUSH_SWATCHES,
@@ -137,6 +139,7 @@ QListWidgetItem = QtWidgets.QListWidgetItem
 QMessageBox = QtWidgets.QMessageBox
 QPlainTextEdit = QtWidgets.QPlainTextEdit
 QProgressDialog = QtWidgets.QProgressDialog
+QApplication = QtWidgets.QApplication
 QPushButton = QtWidgets.QPushButton
 QSlider = QtWidgets.QSlider
 QSpinBox = QtWidgets.QSpinBox
@@ -158,10 +161,7 @@ def _pil_to_pix(im: Image.Image, max_w: int = 440, max_h: int = 300) -> QPixmap:
 def _step_banner(text: str) -> QLabel:
     lbl = QLabel(text)
     lbl.setWordWrap(True)
-    lbl.setStyleSheet(
-        "background: #131B2A; border: 1px solid #24324A; border-left: 3px solid #E8B13E; "
-        "border-radius: 7px; padding: 8px 12px; color: #D8E4F6; font-size: 11.5px;"
-    )
+    lbl.setProperty("role", "hint")
     return lbl
 
 
@@ -182,7 +182,7 @@ def _run_async_dlg(parent: QDialog, title: str, fn, on_ok, err_title: str, *args
         try:
             on_ok(res)
         except Exception as exc:
-            QMessageBox.critical(parent, err_title, str(exc))
+            QMessageBox.critical(parent, err_title, friendly_error(exc))
 
     def _fail(msg: str) -> None:
         busy.close()
@@ -197,7 +197,7 @@ def _run_async_dlg(parent: QDialog, title: str, fn, on_ok, err_title: str, *args
 # 1. FEATURE 1: SkinKitbashDialog (Bake Accessories Directly Into Player MDL)
 # ===========================================================================
 
-class SkinKitbashDialog(QDialog):
+class SkinKitbashDialog(StudioDialog):
     """Zero-Blender Skin Kitbasher: weld hats, wings, backpacks, shields into any player .mdl."""
 
     mdlUpdated = Signal(str)
@@ -212,11 +212,7 @@ class SkinKitbashDialog(QDialog):
 
         lay = QVBoxLayout(self)
         lay.setSpacing(7)
-        lay.addWidget(_step_banner(
-            "👕 Шаг 1: Выберите 3D-аксессуар (.mdl — шапку, крылья, рюкзак, щит).  "
-            "Шаг 2: Нажмите зону крепления (Голова / Спина / Грудь) и поправьте ползунки прямо в 3D.  "
-            "Шаг 3: Нажмите «Вшить в скин» — аксессуар привяжется к кости намертво (без отдельного плагина и лишних precache)!"
-        ))
+        lay.addWidget(_step_banner("Выберите аксессуар .mdl, укажите место крепления и подгоните положение прямо в 3D. После вшивки он держится на кости игрока и не требует отдельного плагина."))
 
         # Step 1: Accessory picker
         r_acc = QHBoxLayout()
@@ -230,7 +226,7 @@ class SkinKitbashDialog(QDialog):
         lay.addLayout(r_acc)
 
         # Step 2: 1-Click Zone Presets
-        gb_pr = QGroupBox("1. Куда прикрепить (1 клик — авто-кость игрока)")
+        gb_pr = QGroupBox("1. Куда прикрепить (кость выбирается автоматически)")
         pg = QGridLayout(gb_pr)
         pg.setSpacing(5)
         for idx, (pk, pcfg) in enumerate(KITBASH_PRESETS.items()):
@@ -293,9 +289,9 @@ class SkinKitbashDialog(QDialog):
         tf.addRow(self.chkAtlas)
         lay.addWidget(gb_tr)
 
-        self.lblHint = QLabel("Подсказка: отодвиньте это окно чуть в сторону — вы будете видеть аксессуар прямо на 3D-игроке!")
+        self.lblHint = QLabel("Подсказка: отодвиньте это окно чуть в сторону — вы будете видеть аксессуар прямо на 3D-игроке.")
         self.lblHint.setWordWrap(True)
-        self.lblHint.setStyleSheet("color: #9FB2C9; font-size: 11px;")
+        set_qss(self.lblHint, "color: #9FB2C9; font-size: 11px;")
         lay.addWidget(self.lblHint)
 
         bot = QHBoxLayout()
@@ -324,7 +320,7 @@ class SkinKitbashDialog(QDialog):
             self.edAcc.setText(f)
             self._update_live_preview()
         except Exception as exc:
-            QMessageBox.critical(self, "Ошибка открытия аксессуара", str(exc))
+            QMessageBox.critical(self, "Ошибка открытия аксессуара", friendly_error(exc))
 
     def _apply_preset(self, key: str) -> None:
         cfg = KITBASH_PRESETS.get(key)
@@ -360,7 +356,7 @@ class SkinKitbashDialog(QDialog):
 
     def _run_bake(self) -> None:
         if self.acc_mdl is None:
-            QMessageBox.warning(self, "Конструктор скина", "Сначала выберите файл аксессуара (.mdl)!")
+            QMessageBox.warning(self, "Конструктор скина", "Сначала выберите файл аксессуара (.mdl).")
             return
         default_out = str(self.player_mdl.path.with_name(f"{self.player_mdl.path.stem}_kitbash.mdl"))
         out_p, _ = QFileDialog.getSaveFileName(self, "Сохранить скин с вшитым аксессуаром (.mdl)", default_out, "CS 1.6 MDL (*.mdl)")
@@ -380,7 +376,7 @@ class SkinKitbashDialog(QDialog):
             self.mdlUpdated.emit(res["mdl_path"])
             QMessageBox.information(
                 self,
-                "Аксессуар успешно вшит!",
+                "Аксессуар успешно вшит",
                 f"Файл: {res['mdl_path']}\n\n"
                 f"Привязан к кости: {res['bone_name']} (#{res['bone_idx']})\n"
                 f"Режим: {'вшит в скин' if res['mode_used'] == 'merge_into_submodel' else 'отдельный $bodygroup'}\n"
@@ -452,10 +448,7 @@ class BspMapGLWidget(QOpenGLWidget):
         self._need_tex_upload = True
         self.markers = []
         if bsp.spawn_points:
-            sx, sy, sz, syaw = bsp.spawn_points[0]
-            self.cam_pos = np.array([sx, sy, sz + 24.0], dtype=np.float32)
-            self.cam_yaw = math.radians(syaw)
-            self.cam_pitch = -0.08
+            self._look_from_spawn(bsp.spawn_points[0])
         else:
             b = mesh["bounds"]
             self.cam_pos = np.array([0.5 * (b[0] + b[3]), 0.5 * (b[1] + b[4]), 0.5 * (b[2] + b[5]) + 64.0], dtype=np.float32)
@@ -465,11 +458,26 @@ class BspMapGLWidget(QOpenGLWidget):
 
     def teleport_to_spawn(self, idx: int) -> None:
         if self.bsp and 0 <= idx < len(self.bsp.spawn_points):
-            sx, sy, sz, syaw = self.bsp.spawn_points[idx]
-            self.cam_pos = np.array([sx, sy, sz + 24.0], dtype=np.float32)
-            self.cam_yaw = math.radians(syaw)
-            self.cam_pitch = -0.08
+            self._look_from_spawn(self.bsp.spawn_points[idx])
             self.update()
+
+    def _look_from_spawn(self, spawn: tuple[float, float, float, float]) -> None:
+        """Stand at a spawn. If it faces a wall point-blank, turn to the most open side instead."""
+        sx, sy, sz, syaw = spawn
+        self.cam_pos = np.array([sx, sy, sz + 24.0], dtype=np.float32)
+        self.cam_yaw = math.radians(syaw)
+        self.cam_pitch = -0.08
+
+        def room(yaw: float) -> float:
+            hit = raycast_bsp_world(self.mesh, self.cam_pos, np.array([math.cos(yaw), math.sin(yaw), 0.0], dtype=np.float32))
+            return min(2000.0, hit["distance"]) if hit else 2000.0
+
+        if room(self.cam_yaw) < 400.0:
+            # The neighbours count too: a single long ray may go through a narrow gap
+            self.cam_yaw = max(
+                (self.cam_yaw + i * math.pi / 8 for i in range(16)),
+                key=lambda a: room(a) + room(a - 0.3) + room(a + 0.3),
+            )
 
     def initializeGL(self) -> None:
         self._gl_ready = True
@@ -670,7 +678,7 @@ class BspMapGLWidget(QOpenGLWidget):
         super().keyReleaseEvent(e)
 
 
-class BspStudioDialog(QDialog):
+class BspStudioDialog(StudioDialog):
     """Features 2 & 4a: 3D CS 1.6 Map Banner/Prop Placer (.bsp -> .ini) + Direct In-Place .bsp Texture Swapper."""
 
     def __init__(self, initial_bsp: str | None = None, initial_tab: int = 0, parent=None) -> None:
@@ -689,10 +697,7 @@ class BspStudioDialog(QDialog):
 
         lay = QVBoxLayout(self)
         lay.setSpacing(6)
-        lay.addWidget(_step_banner(
-            "🗺️ Откройте карту CS 1.6 (.bsp — например de_dust2.bsp): расставляйте рекламу (.ini) в 3D, меняйте щиты "
-            "(в т.ч. анимированные +0..+9), расширяйте спавны до 32–40 слотов, делайте Ночь/Зиму через Lightmap и собирайте .res + FastDL ZIP!"
-        ))
+        lay.addWidget(_step_banner("Откройте карту .bsp. Здесь можно расставить рекламу, заменить щиты, добавить спавны, сменить освещение и собрать .res с архивом для FastDL."))
 
         top = QHBoxLayout()
         self.edBspPath = QLineEdit()
@@ -709,7 +714,7 @@ class BspStudioDialog(QDialog):
         lay.addLayout(top)
 
         self.tabs = QTabWidget()
-        self.tabs.setStyleSheet("QTabBar::tab { font-weight: normal; padding: 6px 10px; }")
+        set_qss(self.tabs, "QTabBar::tab { font-weight: normal; padding: 6px 10px; }")
 
         # --- Tab 1: 3D Wall/Floor Placer ---
         t1 = QWidget()
@@ -745,6 +750,7 @@ class BspStudioDialog(QDialog):
         side.addWidget(gb_set)
 
         self.tblSpots = QTableWidget(0, 4)
+        self.tblSpots.setProperty("emptyText", "Щёлкните по стене или полу в 3D, чтобы добавить точку")
         self.tblSpots.setHorizontalHeaderLabels(["Ресурс", "Origin (X Y Z)", "Углы (P Y R)", "Масшт."])
         self.tblSpots.verticalHeader().setVisible(False)
         hdr_sp = self.tblSpots.horizontalHeader()
@@ -784,6 +790,7 @@ class BspStudioDialog(QDialog):
         tl_col.addWidget(self.edTexFilter)
 
         self.listBspTex = QListWidget()
+        self.listBspTex.setProperty("emptyText", "Откройте карту .bsp")
         self.listBspTex.setIconSize(QtCore.QSize(56, 56))
         self.listBspTex.currentItemChanged.connect(self._on_bsp_tex_selected)
         tl_col.addWidget(self.listBspTex, 1)
@@ -792,18 +799,18 @@ class BspStudioDialog(QDialog):
         tr_col = QVBoxLayout()
         self.lblTexInfo = QLabel("Выберите текстуру карты слева, чтобы заменить её на баннер своего сервера.")
         self.lblTexInfo.setWordWrap(True)
-        self.lblTexInfo.setStyleSheet("color: #F6C453; font-weight: 600;")
+        set_qss(self.lblTexInfo, "color: #F6C453; font-weight: 600;")
         tr_col.addWidget(self.lblTexInfo)
 
         pv_row = QHBoxLayout()
         self.lblOldTex = QLabel("Текущая текстура карты")
         self.lblOldTex.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lblOldTex.setMinimumSize(220, 220)
-        self.lblOldTex.setStyleSheet("background: #10151E; border: 1px solid #2D394D; border-radius: 5px;")
+        set_qss(self.lblOldTex, "background: #10151E; border: 1px solid #2D394D; border-radius: 5px;")
         self.lblNewTex = QLabel("Ваш новый баннер / картинка")
         self.lblNewTex.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lblNewTex.setMinimumSize(220, 220)
-        self.lblNewTex.setStyleSheet("background: #10151E; border: 1px solid #2D394D; border-radius: 5px;")
+        set_qss(self.lblNewTex, "background: #10151E; border: 1px solid #2D394D; border-radius: 5px;")
         pv_row.addWidget(self.lblOldTex, 1); pv_row.addWidget(self.lblNewTex, 1)
         tr_col.addLayout(pv_row, 1)
 
@@ -832,7 +839,7 @@ class BspStudioDialog(QDialog):
         l3.setSpacing(8)
         self.lblAdvBspInfo = QLabel("Откройте карту .bsp — здесь появятся статистика спавнов CT/T, текущее небо, погода и свет (LUMP_LIGHTING).")
         self.lblAdvBspInfo.setWordWrap(True)
-        self.lblAdvBspInfo.setStyleSheet("color: #F0BA49; font-weight: 600; padding: 4px;")
+        set_qss(self.lblAdvBspInfo, "color: #F0BA49; font-weight: 600; padding: 4px;")
         l3.addWidget(self.lblAdvBspInfo)
 
         adv_cols = QHBoxLayout()
@@ -844,9 +851,9 @@ class BspStudioDialog(QDialog):
         self.cbExpandSpawns.addItem("Расширить до 36 слотов (18 CT + 18 T)", 18)
         self.cbExpandSpawns.addItem("Расширить до 40 слотов (20 CT + 20 T)", 20)
         f_spw.addRow("Авто-спавны:", self.cbExpandSpawns)
-        lbl_sp_hint = QLabel("Проверяет реальное BSP-дерево коллизий (32×32×72 юнита) и твёрдый пол — игроки не спавнятся в стенах!")
+        lbl_sp_hint = QLabel("Проверяет реальное BSP-дерево коллизий (32×32×72 юнита) и твёрдый пол — игроки не спавнятся в стенах.")
         lbl_sp_hint.setWordWrap(True)
-        lbl_sp_hint.setStyleSheet("color: #93A5C0; font-size: 11px;")
+        set_qss(lbl_sp_hint, "color: #93A5C0; font-size: 11px;")
         f_spw.addRow(lbl_sp_hint)
 
         self.cbNewSky = QComboBox()
@@ -879,9 +886,9 @@ class BspStudioDialog(QDialog):
         self.cbLightPreset.currentIndexChanged.connect(self._on_light_preset_changed)
         f_lm.addRow("Режим освещения:", self.cbLightPreset)
 
-        self.lblLmHint = QLabel("Прямое бинарное затемнение/тонирование lightmap за <0.2 сек: сохраняет яркие фонари и тени карты!")
+        self.lblLmHint = QLabel("Прямое бинарное затемнение/тонирование lightmap за <0.2 сек: сохраняет яркие фонари и тени карты.")
         self.lblLmHint.setWordWrap(True)
-        self.lblLmHint.setStyleSheet("color: #93A5C0; font-size: 11px;")
+        set_qss(self.lblLmHint, "color: #93A5C0; font-size: 11px;")
         f_lm.addRow(self.lblLmHint)
         adv_cols.addWidget(gb_lm, 1)
         l3.addLayout(adv_cols)
@@ -908,11 +915,12 @@ class BspStudioDialog(QDialog):
         l4.addLayout(r4_top)
 
         self.lblDepSummary = QLabel("Нажмите «Просканировать», чтобы проверить все файлы, нужные клиентам, и собрать maps/<map>.res + ZIP.")
-        self.lblDepSummary.setStyleSheet("color: #F0BA49; font-weight: 600;")
+        set_qss(self.lblDepSummary, "color: #F0BA49; font-weight: 600;")
         l4.addWidget(self.lblDepSummary)
 
         dep_split = QHBoxLayout()
         self.tblDeps = QTableWidget(0, 4)
+        self.tblDeps.setProperty("emptyText", "Откройте карту, чтобы увидеть нужные ей файлы")
         self.tblDeps.setHorizontalHeaderLabels(["Тип", "Путь в cstrike/", "Статус", "КБ"])
         self.tblDeps.verticalHeader().setVisible(False)
         self.tblDeps.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
@@ -938,10 +946,7 @@ class BspStudioDialog(QDialog):
         t5 = QWidget()
         l5 = QVBoxLayout(t5)
         l5.setSpacing(7)
-        l5.addWidget(_step_banner(
-            "❄️ Перекрасьте ВСЮ карту CS 1.6 (.bsp) или WAD-архив в Зиму (снег), Кибер-Ночь, Хэллоуин, Джунгли или Золотую пустыню в 1 клик! "
-            "Автоматически защищает прозрачные {решётки}, воду, анимированные +0..+9 и служебные текстуры (clip/sky/aaatrigger)."
-        ))
+        l5.addWidget(_step_banner("Перекрашивает карту .bsp или архив .wad под выбранный сезон. Решётки, вода, анимированные и служебные текстуры не меняются."))
 
         s5_cols = QHBoxLayout()
         s5_left = QVBoxLayout()
@@ -976,11 +981,11 @@ class BspStudioDialog(QDialog):
 
         self.lblSeasonHint = QLabel("")
         self.lblSeasonHint.setWordWrap(True)
-        self.lblSeasonHint.setStyleSheet("color: #93A5C0; font-size: 11px;")
+        set_qss(self.lblSeasonHint, "color: #93A5C0; font-size: 11px;")
         f5.addRow(self.lblSeasonHint)
         s5_left.addWidget(gb_s5)
 
-        bReskinBsp = QPushButton("❄️ Перекрасить открытую карту (.bsp) в 1 клик...")
+        bReskinBsp = QPushButton("❄️ Перекрасить открытую карту (.bsp)...")
         bReskinBsp.setProperty("accent", "ok")
         bReskinBsp.setMinimumHeight(40)
         bReskinBsp.clicked.connect(self._run_seasonal_bsp)
@@ -996,17 +1001,17 @@ class BspStudioDialog(QDialog):
 
         s5_right = QVBoxLayout()
         self.lblSeasonPvCap = QLabel("Живое превью текстуры карты (До / После):")
-        self.lblSeasonPvCap.setStyleSheet("color: #F0BA49; font-weight: 600;")
+        set_qss(self.lblSeasonPvCap, "color: #F0BA49; font-weight: 600;")
         s5_right.addWidget(self.lblSeasonPvCap)
         pv5 = QHBoxLayout()
         self.lblSeasonOld = QLabel("Оригинал текстуры")
         self.lblSeasonOld.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lblSeasonOld.setMinimumSize(210, 210)
-        self.lblSeasonOld.setStyleSheet("background: #10151E; border: 1px solid #2D394D; border-radius: 5px;")
+        set_qss(self.lblSeasonOld, "background: #10151E; border: 1px solid #2D394D; border-radius: 5px;")
         self.lblSeasonNew = QLabel("После сезонного рескина")
         self.lblSeasonNew.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lblSeasonNew.setMinimumSize(210, 210)
-        self.lblSeasonNew.setStyleSheet("background: #10151E; border: 1px solid #2D394D; border-radius: 5px;")
+        set_qss(self.lblSeasonNew, "background: #10151E; border: 1px solid #2D394D; border-radius: 5px;")
         pv5.addWidget(self.lblSeasonOld, 1)
         pv5.addWidget(self.lblSeasonNew, 1)
         s5_right.addLayout(pv5, 1)
@@ -1018,11 +1023,7 @@ class BspStudioDialog(QDialog):
         t6 = QWidget()
         l6 = QVBoxLayout(t6)
         l6.setSpacing(7)
-        l6.addWidget(_step_banner(
-            "<b>🧹 Автопоиск чужой рекламы на карте и замена на свою (в 1 проход)</b><br>"
-            "Находит рекламные баннеры, логотипы, перекидные призматроны (с <b>авто-зеркалом X</b> обратной стороны!), "
-            "строки в <code>.txt</code> и рекламные entities. Сохраняет под <b>новым именем</b> + копирует <code>.res</code>, чтобы игроков не кикало!"
-        ))
+        l6.addWidget(_step_banner("Находит чужие баннеры, логотипы, рекламные строки и объекты, затем заменяет их или стирает. Карта сохраняется под новым именем вместе с .res, оригинал остаётся."))
 
         ad_cols = QHBoxLayout()
         ad_cols.setSpacing(10)
@@ -1032,7 +1033,7 @@ class BspStudioDialog(QDialog):
         hdr6 = QHBoxLayout()
         self.lblAdSummary = QLabel("Откройте карту .bsp — реклама найдётся автоматически.")
         self.lblAdSummary.setWordWrap(True)
-        self.lblAdSummary.setStyleSheet("color: #F0BA49; font-weight: 600;")
+        set_qss(self.lblAdSummary, "color: #F0BA49; font-weight: 600;")
         hdr6.addWidget(self.lblAdSummary, 1)
         self.btnAdToggleAll = QPushButton("Показать все текстуры")
         self.btnAdToggleAll.setCheckable(True)
@@ -1041,6 +1042,7 @@ class BspStudioDialog(QDialog):
         ad_left.addLayout(hdr6)
 
         self.listAdTex = QListWidget()
+        self.listAdTex.setProperty("emptyText", "Откройте карту. Реклама найдётся автоматически")
         self.listAdTex.setIconSize(QtCore.QSize(56, 40))
         self.listAdTex.currentItemChanged.connect(self._update_ad_preview)
         ad_left.addWidget(self.listAdTex, 1)
@@ -1049,22 +1051,29 @@ class BspStudioDialog(QDialog):
         self.lblAdOld = QLabel("Чужая реклама (До)")
         self.lblAdOld.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lblAdOld.setMinimumSize(210, 130)
-        self.lblAdOld.setStyleSheet("background: #10151E; border: 1px solid #2D394D; border-radius: 5px;")
+        set_qss(self.lblAdOld, "background: #10151E; border: 1px solid #2D394D; border-radius: 5px;")
         self.lblAdNew = QLabel("Замена (После)")
         self.lblAdNew.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lblAdNew.setMinimumSize(210, 130)
-        self.lblAdNew.setStyleSheet("background: #10151E; border: 1px solid #2D394D; border-radius: 5px;")
+        set_qss(self.lblAdNew, "background: #10151E; border: 1px solid #2D394D; border-radius: 5px;")
         pv6.addWidget(self.lblAdOld, 1)
         pv6.addWidget(self.lblAdNew, 1)
         ad_left.addLayout(pv6)
         ad_cols.addLayout(ad_left, 5)
 
         # Right: Mode + Own Banner Generator / PNG Picker + Safety Checkboxes + Run CTA
-        ad_right = QVBoxLayout()
+        ad_body = QtWidgets.QWidget()
+        ad_right = QVBoxLayout(ad_body)
+        ad_right.setContentsMargins(0, 0, 4, 0)
+        ad_scroll = QtWidgets.QScrollArea()
+        ad_scroll.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+        ad_scroll.setWidgetResizable(True)
+        ad_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        ad_scroll.setWidget(ad_body)
         gb_mode = QGroupBox("Шаг 1 — Что сделать с найденной рекламой")
         fm_m = QFormLayout(gb_mode)
         self.cbAdMode = QComboBox()
-        self.cbAdMode.addItem("🎨 Убрать чужую и вставить СВОЮ рекламу", "replace_own")
+        self.cbAdMode.addItem("🎨 Убрать чужую и вставить свою рекламу", "replace_own")
         self.cbAdMode.addItem("🧹 Просто стереть рекламу (залить фоном/стеной карты)", "clean_neutral")
         self.cbAdMode.currentIndexChanged.connect(self._on_ad_mode_changed)
         fm_m.addRow("Действие:", self.cbAdMode)
@@ -1074,7 +1083,7 @@ class BspStudioDialog(QDialog):
         fm_m.addRow("Нейтральный фон:", self.cbAdNeutral)
         ad_right.addWidget(gb_mode)
 
-        self.gbOwnAd = QGroupBox("Шаг 2 — Своя реклама (генератор без Photoshop или свои PNG)")
+        self.gbOwnAd = QGroupBox("Шаг 2 — Своя реклама")
         fm_o = QFormLayout(self.gbOwnAd)
         self.cbAdSource = QComboBox()
         self.cbAdSource.addItem("⚡ Сгенерировать баннер прямо здесь (текст + стиль)", "generate")
@@ -1115,32 +1124,34 @@ class BspStudioDialog(QDialog):
         fm_o.addRow("Свои PNG:", png_row)
         ad_right.addWidget(self.gbOwnAd)
 
-        gb_safe = QGroupBox("Шаг 3 — Безопасность сервера (без киков Map differs)")
+        gb_safe = QGroupBox("Шаг 3 — Безопасность сервера")
         vl_s = QVBoxLayout(gb_safe)
-        self.chkAdMirror = QCheckBox("⇄ Авто-зеркало обратной стороны щитов (текст читается ровно)")
+        self.chkAdMirror = QCheckBox("Зеркалить обратную сторону щитов")
         self.chkAdMirror.setChecked(True)
         self.chkAdMirror.toggled.connect(self._update_ad_preview)
-        self.chkAdTxt = QCheckBox("📝 Почистить рекламу в .txt и скопировать .res под новое имя")
+        self.chkAdTxt = QCheckBox("Очистить рекламу в .txt и скопировать .res")
         self.chkAdTxt.setChecked(True)
-        self.chkAdEnts = QCheckBox("🗑 Удалить рекламные game_text / спрайты (если найдены)")
+        self.chkAdEnts = QCheckBox("Удалить рекламные game_text и спрайты")
         self.chkAdEnts.setChecked(True)
-        self.chkAdKillRot = QCheckBox("🛑 Полностью убрать крутящиеся щиты с карты (удалить планки)")
+        self.chkAdKillRot = QCheckBox("Удалить вращающиеся щиты с карты")
         self.chkAdKillRot.setChecked(False)
-        self.chkAdZip = QCheckBox("📦 Сразу упаковать чистую карту + ресурсы в FastDL ZIP")
+        self.chkAdZip = QCheckBox("Упаковать карту и ресурсы в ZIP для FastDL")
         self.chkAdZip.setChecked(False)
         for ck in (self.chkAdMirror, self.chkAdTxt, self.chkAdEnts, self.chkAdKillRot, self.chkAdZip):
             vl_s.addWidget(ck)
         ad_right.addWidget(gb_safe)
 
-        btnRunAdClean = QPushButton("🧹 Очистить / Заменить рекламу и сохранить карту (.bsp)...")
+        btnRunAdClean = QPushButton("🧹 Обработать и сохранить карту...")
         btnRunAdClean.setProperty("accent", "sparta")
         btnRunAdClean.setMinimumHeight(38)
         btnRunAdClean.clicked.connect(self._run_bsp_ad_cleaner)
-        ad_right.addWidget(btnRunAdClean)
         ad_right.addStretch(1)
-        ad_cols.addLayout(ad_right, 5)
+        ad_side = QVBoxLayout()
+        ad_side.addWidget(ad_scroll, 1)
+        ad_side.addWidget(btnRunAdClean)
+        ad_cols.addLayout(ad_side, 5)
         l6.addLayout(ad_cols, 1)
-        self.tabs.addTab(t6, "🧹 Очистка рекламы / Своя")
+        self.tabs.addTab(t6, "🧹 Реклама на карте")
 
         if 0 <= int(initial_tab) < self.tabs.count():
             self.tabs.setCurrentIndex(int(initial_tab))
@@ -1229,7 +1240,7 @@ class BspStudioDialog(QDialog):
         if t.rgba is not None:
             self.lblOldTex.setPixmap(_pil_to_pix(Image.fromarray(t.rgba, mode="RGBA"), 240, 220))
         else:
-            self.lblOldTex.setText("Нет превью (внешний WAD не найден)\nНо вы всё равно можете вшить свою картинку прямо в .bsp!")
+            self.lblOldTex.setText("Нет превью (внешний WAD не найден)\nНо вы всё равно можете вшить свою картинку прямо в .bsp.")
 
     def _pick_replacement_banner(self) -> None:
         f, _ = QFileDialog.getOpenFileName(self, "Выберите картинку/баннер", "", "Images (*.png *.jpg *.jpeg *.bmp *.tga *.webp)")
@@ -1254,8 +1265,8 @@ class BspStudioDialog(QDialog):
 
         def _done(res: dict[str, Any]) -> None:
             QMessageBox.information(
-                self, "Карта обновлена!",
-                f"Текстура «{res['replaced_name']}» ({res['width']}×{res['height']}) успешно вшита прямо в .bsp!\n"
+                self, "Карта обновлена",
+                f"Текстура «{res['replaced_name']}» ({res['width']}×{res['height']}) успешно вшита прямо в .bsp.\n"
                 f"Файл: {res['bsp_path']} ({res['bsp_size'] // 1024} КБ)\n"
                 f"Рекомендуем дать карте уникальное имя (например {Path(out_p).name}), чтобы игроки скачали её с FastDL.",
             )
@@ -1302,13 +1313,13 @@ class BspStudioDialog(QDialog):
 
     def _copy_ini(self) -> None:
         if not self.placements:
-            QMessageBox.information(self, "Экспорт координат", "Кликните ЛКМ по стене или полу карты в 3D, чтобы добавить точки!")
+            QMessageBox.information(self, "Экспорт координат", "Кликните ЛКМ по стене или полу карты в 3D, чтобы добавить точки.")
             return
         txt = export_bsp_placements_ini(self.bsp.path.name if self.bsp else "de_dust2", self.placements)
         cb = QtWidgets.QApplication.clipboard()
         if cb is not None:
             cb.setText(txt)
-        QMessageBox.information(self, "Скопировано!", f"Координаты ({len(self.placements)} точек) скопированы в буфер:\n\n{txt[:600]}")
+        QMessageBox.information(self, "Скопировано", f"Координаты ({len(self.placements)} точек) скопированы в буфер:\n\n{txt[:600]}")
 
     def _save_ini(self) -> None:
         if not self.placements:
@@ -1319,13 +1330,13 @@ class BspStudioDialog(QDialog):
             return
         txt = export_bsp_placements_ini(self.bsp.path.name if self.bsp else "de_dust2", self.placements)
         Path(out_p).write_text(txt, encoding="utf-8")
-        QMessageBox.information(self, "Сохранено!", f"Готовый конфиг координат сохранён:\n{out_p}")
+        QMessageBox.information(self, "Сохранено", f"Готовый конфиг координат сохранён:\n{out_p}")
 
     def _refresh_adv_bsp_info(self) -> None:
         if not self.bsp:
             return
         info = inspect_bsp_advanced(self.bsp)
-        warn = "  ⚠️ МАЛО ДЛЯ 32 СЛОТОВ!" if info["needs_more_spawns"] else "  ✅ Хватает на 32 слота"
+        warn = "  Мало для 32 слотов" if info["needs_more_spawns"] else "  Хватает на 32 слота"
         self.lblAdvBspInfo.setText(
             f"Карта: {info['map_name']}.bsp | Спавны: CT = {info['ct_count']}, T = {info['t_count']} (итого {info['total_slots']} слотов{warn})\n"
             f"Небо: {info['skyname']} | Погода: {', '.join(info['weather']) or 'нет'} | Звуков ambient_generic: {len(info['ambients'])} | Lightmap: {info['lightmap_bytes'] // 1024} КБ"
@@ -1358,7 +1369,7 @@ class BspStudioDialog(QDialog):
 
         def _done(res: dict[str, Any]) -> None:
             QMessageBox.information(
-                self, "Карта .bsp обновлена!",
+                self, "Карта .bsp обновлена",
                 f"Файл сохранён: {res['bsp_path']} ({res['bsp_size'] // 1024} КБ)\n"
                 f"Спавны: CT = {res['ct_count']} (+{res['added_ct']}), T = {res['t_count']} (+{res['added_t']}) → {res['total_slots']} слотов\n"
                 f"Небо: {res['skyname']} | Погода: {', '.join(res['weather']) or 'без изменений'}\n"
@@ -1402,7 +1413,7 @@ class BspStudioDialog(QDialog):
                 with Image.open(f) as im:
                     frames = generate_animated_glow_frames(im.convert("RGBA").resize((t.width, t.height)), effect_key="neon_scan", num_frames=8)
         except Exception as ex:
-            QMessageBox.warning(self, "Ошибка кадров", str(ex))
+            QMessageBox.warning(self, "Ошибка кадров", friendly_error(ex))
             return
         default_out = str(self.bsp.path.with_name(f"{self.bsp.path.stem}_animad.bsp"))
         out_p, _ = QFileDialog.getSaveFileName(self, "Сохранить карту с анимированным баннером (.bsp)", default_out, "GoldSrc BSP (*.bsp)")
@@ -1411,9 +1422,9 @@ class BspStudioDialog(QDialog):
 
         def _done(res: dict[str, Any]) -> None:
             QMessageBox.information(
-                self, "Анимированный баннер вшит!",
-                f"Вшита последовательность из {res['num_frames']} кадров ({', '.join(res['frame_names'])})!\n"
-                f"Файл: {res['bsp_path']}\nВ CS 1.6 баннер начнёт анимироваться автоматически без плагинов!",
+                self, "Анимированный баннер вшит",
+                f"Вшита последовательность из {res['num_frames']} кадров ({', '.join(res['frame_names'])}).\n"
+                f"Файл: {res['bsp_path']}\nВ CS 1.6 баннер начнёт анимироваться автоматически без плагинов.",
             )
             self._load_bsp_file(res["bsp_path"])
 
@@ -1455,7 +1466,7 @@ class BspStudioDialog(QDialog):
 
         def _done(res: dict[str, Any]) -> None:
             QMessageBox.information(
-                self, "Архив карты и .res готовы!",
+                self, "Архив карты и .res готовы",
                 f"Упаковано файлов: {res['packed_files']} | Не найдено на диске: {res['missing_count']}\n"
                 f"Файл .res: {res['res_path']}\nZIP-архив: {res['zip_path']} ({res['zip_size'] // 1024} КБ)",
             )
@@ -1505,7 +1516,7 @@ class BspStudioDialog(QDialog):
 
         def _done(res: dict[str, Any]) -> None:
             QMessageBox.information(
-                self, "Сезонный рескин карты готов!",
+                self, "Сезонный рескин карты готов",
                 f"Файл сохранён: {res['bsp_path']} ({res['bsp_size'] // 1024} КБ)\n"
                 f"Перекрашено текстур: {res['reskinned_textures']} из {res['total_textures']} | Защищено (решётки/вода/clip): {res['skipped_protected']}\n"
                 f"Lightmap: {'обновлён' if res['lightmap_patched'] else 'без изменений'} | Тема: {res['theme_key']}",
@@ -1537,7 +1548,7 @@ class BspStudioDialog(QDialog):
         def _done(res: dict[str, Any]) -> None:
             prot_c = max(0, int(res["total_entries"]) - int(res["reskinned_count"]))
             QMessageBox.information(
-                self, "Сезонный WAD готов!",
+                self, "Сезонный WAD готов",
                 f"WAD сохранён: {res['wad_path']} ({res['wad_size'] // 1024} КБ)\n"
                 f"Перекрашено текстур: {res['reskinned_count']} из {res['total_entries']} | Защищено/пропущено: {prot_c}",
             )
@@ -1567,17 +1578,17 @@ class BspStudioDialog(QDialog):
         try:
             im = Image.open(f).convert("RGBA")
         except Exception as exc:
-            QMessageBox.warning(self, "Ошибка изображения", str(exc))
+            QMessageBox.warning(self, "Ошибка изображения", friendly_error(exc))
             return
         if slot == 1:
             self._ad_banner1_img = im
-            self.btnAdPng1.setText(f"✅ {Path(f).name[:14]}")
+            set_button_text(self.btnAdPng1, f"✅ {Path(f).name[:14]}")
         elif slot == 2:
             self._ad_banner2_img = im
-            self.btnAdPng2.setText(f"✅ {Path(f).name[:14]}")
+            set_button_text(self.btnAdPng2, f"✅ {Path(f).name[:14]}")
         else:
             self._ad_logo_img = im
-            self.btnAdLogo.setText(f"✅ {Path(f).name[:14]}")
+            set_button_text(self.btnAdLogo, f"✅ {Path(f).name[:14]}")
         self.cbAdSource.setCurrentIndex(1)  # switch to PNG mode automatically
         self._update_ad_preview()
 
@@ -1613,7 +1624,7 @@ class BspStudioDialog(QDialog):
             parts.append(f"поворотных щитов/планок: {n_rot}")
         if n_txt:
             parts.append(f"строк в .txt: {n_txt}")
-        self.lblAdSummary.setText(" · ".join(parts) + (" — отмечены галочками ниже!" if n_ads else " (нажмите «Показать все текстуры», если баннер скрыт под обычным именем)."))
+        self.lblAdSummary.setText(" · ".join(parts) + (" — отмечены галочками ниже." if n_ads else " (нажмите «Показать все текстуры», если баннер скрыт под обычным именем)."))
         self._populate_ad_tex_list()
 
     def _populate_ad_tex_list(self) -> None:
@@ -1707,7 +1718,7 @@ class BspStudioDialog(QDialog):
         default_out = str(self.bsp.path.with_name(rec_name))
         out_p, _ = QFileDialog.getSaveFileName(
             self,
-            "Сохранить чистую карту под НОВЫМ именем (.bsp)",
+            "Сохранить чистую карту под новым именем (.bsp)",
             default_out,
             "GoldSrc BSP (*.bsp)",
         )
@@ -1717,7 +1728,7 @@ class BspStudioDialog(QDialog):
             ans = QMessageBox.question(
                 self,
                 "Предупреждение CS 1.6 (Map differs)",
-                "Вы сохраняете карту под ТЕМ ЖЕ именем!\n"
+                "Вы сохраняете карту под тем же именем.\n"
                 "Если игроки уже играли на оригинальной карте, сервер будет кикать их с ошибкой 'Map differs from server'.\n\n"
                 "Рекомендуется сохранить под новым именем (например _clean.bsp). Всё равно продолжить?",
             )
@@ -1744,7 +1755,7 @@ class BspStudioDialog(QDialog):
                 lines.append(f"Скопирован .res под новое имя: {Path(res['res_out_path']).name}")
             if res.get("zip_info"):
                 lines.append(f"FastDL ZIP готов: {res['zip_info'].get('zip_path', '')}")
-            QMessageBox.information(self, "Карта очищена от рекламы!", "\n".join(lines))
+            QMessageBox.information(self, "Карта очищена от рекламы", "\n".join(lines))
 
         _run_async_dlg(
             self,
@@ -1774,7 +1785,94 @@ class BspStudioDialog(QDialog):
 # 3. FEATURE 3: SoundStudioDialog (CS 1.6 GoldSrc Sound Studio)
 # ===========================================================================
 
-class SoundStudioDialog(QDialog):
+class _WaveView(QtWidgets.QWidget):
+    """Waveform with two markers. The nearest marker follows the mouse, so the part to keep is set right on the sound."""
+
+    trimmed = Signal(float, float)
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self._samples: np.ndarray | None = None
+        self._peaks: np.ndarray | None = None
+        self._dur = self._start = self._end = 0.0
+        self._drag = ""
+        self.setMinimumHeight(150)
+        self.setMouseTracking(True)
+        self.setSizePolicy(QtWidgets.QSizePolicy.Policy.Expanding, QtWidgets.QSizePolicy.Policy.Expanding)
+
+    def set_sound(self, samples: np.ndarray, duration: float) -> None:
+        # 4096 columns are enough for any window, a long track is not scanned again on every repaint
+        arr = np.abs(np.asarray(samples, dtype=np.float32).reshape(-1))
+        n = min(4096, max(1, len(arr)))
+        self._peaks = np.maximum.reduceat(arr, np.arange(n) * len(arr) // n) if len(arr) else None
+        self._dur = float(duration)
+        self.update()
+
+    def set_range(self, start: float, end: float) -> None:
+        self._start, self._end = start, end if end > 0.01 else self._dur
+        self.update()
+
+    def _x(self, sec: float) -> float:
+        return 1.0 + (self.width() - 3.0) * max(0.0, min(1.0, sec / self._dur)) if self._dur > 0 else 1.0
+
+    def _sec(self, x: float) -> float:
+        return max(0.0, min(self._dur, (x - 1.0) / max(1.0, self.width() - 3.0) * self._dur))
+
+    def _nearest(self, x: float) -> str:
+        return "start" if abs(x - self._x(self._start)) <= abs(x - self._x(self._end)) else "end"
+
+    def mousePressEvent(self, e) -> None:
+        if self._peaks is not None and e.button() == Qt.MouseButton.LeftButton:
+            self._drag = self._nearest(qt_event_pos(e).x())
+            self.mouseMoveEvent(e)
+
+    def mouseMoveEvent(self, e) -> None:
+        if self._peaks is None:
+            return
+        x = qt_event_pos(e).x()
+        near = min(abs(x - self._x(self._start)), abs(x - self._x(self._end))) < 8
+        self.setCursor(Qt.CursorShape.SizeHorCursor if near or self._drag else Qt.CursorShape.ArrowCursor)
+        if not self._drag:
+            return
+        sec, gap = self._sec(x), min(0.05, self._dur)
+        if self._drag == "start":
+            self._start = max(0.0, min(sec, self._end - gap))
+        else:
+            self._end = min(self._dur, max(sec, self._start + gap))
+        self.trimmed.emit(self._start, self._end)
+        self.update()
+
+    def mouseReleaseEvent(self, _e) -> None:
+        self._drag = ""
+
+    def paintEvent(self, _event) -> None:
+        p = QtGui.QPainter(self)
+        w, h = self.width(), self.height()
+        p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing, True)
+        p.setPen(QColor(token("border")))
+        p.setBrush(QColor(token("field")))
+        p.drawRoundedRect(QtCore.QRectF(0.5, 0.5, w - 1.0, h - 1.0), 8, 8)
+        if self._peaks is None:
+            p.setPen(QColor(token("text3")))
+            p.drawText(self.rect(), int(Qt.AlignmentFlag.AlignCenter), "Здесь появится звуковая волна.\nПеретащите файл сюда или нажмите «Открыть звук».")
+            return
+        p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing, False)
+        x0, x1 = self._x(self._start), self._x(self._end)
+        p.fillRect(QtCore.QRectF(x0, 1, x1 - x0, h - 2), QColor(token("soft")))
+        n, mid, amp = len(self._peaks), h / 2.0, h * 0.43
+        cols = np.arange(w)
+        first = cols * n // w
+        last = np.maximum(first + 1, (cols + 1) * n // w)
+        inside, outside = QColor(token("primary")), QColor(token("border_strong"))
+        for x in range(2, w - 2):
+            half = max(0.5, float(self._peaks[first[x]:last[x]].max()) * amp)
+            p.fillRect(QtCore.QRectF(x, mid - half, 1, half * 2), inside if x0 <= x <= x1 else outside)
+        for x, tone in ((x0, "green"), (x1, "red")):
+            p.fillRect(QtCore.QRectF(x - 1, 1, 2, h - 2), QColor(token(tone)))
+            p.fillRect(QtCore.QRectF(x - 4, 1, 8, 10), QColor(token(tone)))
+
+
+class SoundStudioDialog(StudioDialog):
     """Beginner-friendly CS 1.6 Audio Converter (MP3/M4A/WAV/OGG -> strict GoldSrc Mono PCM WAV + Waveform + Batch)."""
 
     def __init__(self, initial_audio: str | None = None, parent=None) -> None:
@@ -1783,106 +1881,107 @@ class SoundStudioDialog(QDialog):
         self._samples: np.ndarray | None = None
         self._sr: int = 22050
         self._dur: float = 0.0
+        self._preset = "roundsound"
         self.setAcceptDrops(True)
-        self.setWindowTitle("SPARTA Sound Studio — Конвертер звуков и музыки для CS 1.6 (.wav)")
-        self.resize(780, 610)
+        self.setWindowTitle("Звуковая студия")
+        self.resize(820, 620)
 
         lay = QVBoxLayout(self)
-        lay.setSpacing(7)
-        lay.addWidget(_step_banner(
-            "🔊 Перетащите сюда MP3 / M4A / WAV / OGG (или конвертируйте сразу целую папку музыки конца раунда).  "
-            "Программа сама переведёт звук в строгий формат CS 1.6 (Mono PCM 22050/11025 Hz без тишины и хрипа), "
-            "подрежет нужные секунды и выровняет громкость!"
-        ))
+        lay.setSpacing(10)
 
-        # 1-Click Presets
-        pr_row = QHBoxLayout()
-        for pk, pcfg in GOLDSRC_SOUND_PRESETS.items():
-            bp = QPushButton(pcfg["name_ru"])
-            bp.setToolTip(pcfg["hint_ru"])
-            if pk == "roundsound":
-                bp.setProperty("accent", "sparta")
-            bp.clicked.connect(lambda _=False, k=pk: self._apply_preset(k))
-            pr_row.addWidget(bp)
-        lay.addLayout(pr_row)
-
-        # File picker
         f_row = QHBoxLayout()
         self.edSrc = QLineEdit()
         self.edSrc.setReadOnly(True)
-        self.edSrc.setPlaceholderText("Откройте MP3 / M4A / WAV / WMA / OGG или перетащите файл сюда...")
-        bOpen = QPushButton("📂 Открыть звук...")
+        self.edSrc.setPlaceholderText("MP3, M4A, WAV, WMA или OGG")
+        bOpen = QPushButton("📂 Открыть звук…")
+        bOpen.setProperty("accent", "sparta")
         bOpen.clicked.connect(self._pick_audio)
-        bBatch = QPushButton("📁 Пакетно всю папку → CS 1.6 WAV")
-        bBatch.setProperty("accent", "sparta")
+        bBatch = QPushButton("Целая папка…")
+        bBatch.setIcon(get_icon("list", size=16))
+        bBatch.setToolTip("Перевести все звуки папки в формат CS 1.6 с выбранными ниже настройками")
         bBatch.clicked.connect(self._batch_folder)
         f_row.addWidget(self.edSrc, 1)
         f_row.addWidget(bOpen)
         f_row.addWidget(bBatch)
         lay.addLayout(f_row)
 
-        self.lblInfo = QLabel("Аудио не загружено.")
-        self.lblInfo.setStyleSheet("color: #F6C453; font-weight: 600;")
+        icons = {"roundsound": "sound", "weapon_sfx": "weapon", "fastdl_lite": "bolt"}
+        self.presetBar = PresetBar([(k, c["name_ru"], icons.get(k, "sound"), c["hint_ru"]) for k, c in GOLDSRC_SOUND_PRESETS.items()])
+        self.presetBar.picked.connect(self._apply_preset)
+        lay.addWidget(self.presetBar)
+
+        self.lblInfo = QLabel()
+        self.lblInfo.setProperty("role", "muted")
+        self.lblInfo.setSizePolicy(QtWidgets.QSizePolicy.Policy.Preferred, QtWidgets.QSizePolicy.Policy.Fixed)
         lay.addWidget(self.lblInfo)
 
-        self.lblWave = QLabel("Здесь появится звуковая волна (зелёная линия = начало, красная = конец обрезки)")
-        self.lblWave.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.lblWave.setMinimumHeight(136)
-        self.lblWave.setStyleSheet("background: #10151E; border: 1px solid #2D394D; border-radius: 6px; color: #9BAAC0;")
-        lay.addWidget(self.lblWave)
+        self.wave = _WaveView()
+        self.wave.trimmed.connect(self._on_wave_trim)
+        lay.addWidget(self.wave, 1)
 
-        gb_cfg = QGroupBox("Настройки обрезки, громкости и формата CS 1.6")
-        cf = QFormLayout(gb_cfg)
+        gb_cfg = QGroupBox("Обработка")
+        grid = QtWidgets.QGridLayout(gb_cfg)
+        grid.setHorizontalSpacing(10)
+        grid.setVerticalSpacing(8)
+        grid.setColumnStretch(1, 1)
+        grid.setColumnStretch(2, 1)
 
-        trim_r = QHBoxLayout()
-        self.spStart = QDoubleSpinBox(); self.spStart.setRange(0.0, 600.0); self.spStart.setSingleStep(0.5); self.spStart.setSuffix(" сек")
-        self.spEnd = QDoubleSpinBox(); self.spEnd.setRange(0.0, 600.0); self.spEnd.setSingleStep(0.5); self.spEnd.setSuffix(" сек"); self.spEnd.setSpecialValueText("До конца")
+        self.spStart = QDoubleSpinBox(); self.spStart.setRange(0.0, 600.0); self.spStart.setSingleStep(0.5); self.spStart.setPrefix("с  "); self.spStart.setSuffix(" с")
+        self.spEnd = QDoubleSpinBox(); self.spEnd.setRange(0.0, 600.0); self.spEnd.setSingleStep(0.5); self.spEnd.setPrefix("до  "); self.spEnd.setSuffix(" с"); self.spEnd.setSpecialValueText("до конца")
         self.spStart.valueChanged.connect(self._refresh_waveform)
         self.spEnd.valueChanged.connect(self._refresh_waveform)
-        trim_r.addWidget(QLabel("От:")); trim_r.addWidget(self.spStart)
-        trim_r.addWidget(QLabel("До:")); trim_r.addWidget(self.spEnd)
-        cf.addRow("Обрезка отрезка:", trim_r)
 
-        fmt_r = QHBoxLayout()
+        self.chkNorm = QCheckBox("Выровнять автоматически"); self.chkNorm.setChecked(True)
+        self.spGain = QDoubleSpinBox(); self.spGain.setRange(-12.0, 12.0); self.spGain.setSingleStep(1.0); self.spGain.setDecimals(1); self.spGain.setValue(0.0); self.spGain.setPrefix("поправка  "); self.spGain.setSuffix(" дБ")
+
+        self.spFadeIn = QSpinBox(); self.spFadeIn.setRange(0, 3000); self.spFadeIn.setSingleStep(100); self.spFadeIn.setValue(200); self.spFadeIn.setPrefix("нарастание  "); self.spFadeIn.setSuffix(" мс")
+        self.spFadeOut = QSpinBox(); self.spFadeOut.setRange(0, 5000); self.spFadeOut.setSingleStep(100); self.spFadeOut.setValue(800); self.spFadeOut.setPrefix("затухание  "); self.spFadeOut.setSuffix(" мс")
+
         self.cbSr = QComboBox()
-        self.cbSr.addItem("22050 Hz Mono (стандарт CS 1.6)", 22050)
-        self.cbSr.addItem("11025 Hz Mono (компактный FastDL)", 11025)
+        self.cbSr.addItem("22050 Гц, стандарт CS 1.6", 22050)
+        self.cbSr.addItem("11025 Гц, вдвое легче", 11025)
         self.cbBits = QComboBox()
-        self.cbBits.addItem("16-bit PCM (чистый звук)", 16)
-        self.cbBits.addItem("8-bit PCM (вес в 2× меньше)", 8)
-        fmt_r.addWidget(self.cbSr, 2); fmt_r.addWidget(self.cbBits, 1)
-        cf.addRow("Формат GoldSrc:", fmt_r)
+        self.cbBits.addItem("16 бит, чистый звук", 16)
+        self.cbBits.addItem("8 бит, вдвое легче", 8)
 
-        vol_r = QHBoxLayout()
-        self.chkNorm = QCheckBox("Авто-нормализация громкости"); self.chkNorm.setChecked(True)
-        self.spGain = QDoubleSpinBox(); self.spGain.setRange(-12.0, 12.0); self.spGain.setSingleStep(1.0); self.spGain.setValue(0.0); self.spGain.setSuffix(" dB")
-        vol_r.addWidget(self.chkNorm); vol_r.addWidget(QLabel("Доп. громкость:")); vol_r.addWidget(self.spGain)
-        cf.addRow("Громкость:", vol_r)
-
-        fade_r = QHBoxLayout()
-        self.spFadeIn = QSpinBox(); self.spFadeIn.setRange(0, 3000); self.spFadeIn.setSingleStep(100); self.spFadeIn.setValue(200); self.spFadeIn.setSuffix(" мс")
-        self.spFadeOut = QSpinBox(); self.spFadeOut.setRange(0, 5000); self.spFadeOut.setSingleStep(100); self.spFadeOut.setValue(800); self.spFadeOut.setSuffix(" мс")
-        fade_r.addWidget(QLabel("Плавный вход:")); fade_r.addWidget(self.spFadeIn)
-        fade_r.addWidget(QLabel("Затухание:")); fade_r.addWidget(self.spFadeOut)
-        cf.addRow("Плавность:", fade_r)
+        for r, (cap, left, right) in enumerate((
+            ("Отрезок:", self.spStart, self.spEnd), ("Громкость:", self.chkNorm, self.spGain),
+            ("Края:", self.spFadeIn, self.spFadeOut), ("Формат:", self.cbSr, self.cbBits),
+        )):
+            grid.addWidget(QLabel(cap), r, 0)
+            grid.addWidget(left, r, 1)
+            grid.addWidget(right, r, 2)
         lay.addWidget(gb_cfg)
 
         bot = QHBoxLayout()
-        bPlay = QPushButton("▶ Прослушать результат")
-        bPlay.clicked.connect(self._preview_play)
-        bStop = QPushButton("⏹ Стоп")
-        bStop.clicked.connect(self._stop_play)
-        bSave = QPushButton("💾 Сохранить готовый GoldSrc .wav...")
-        bSave.setProperty("accent", "ok")
-        bSave.setMinimumHeight(38)
-        bSave.clicked.connect(self._save_wav)
+        self.btnListen = QPushButton("▶ Прослушать результат")
+        self.btnListen.clicked.connect(self._preview_play)
+        self.btnStop = QPushButton("⏹ Стоп")
+        self.btnStop.clicked.connect(self._stop_play)
+        self.btnSaveWav = QPushButton("💾 Сохранить .wav…")
+        self.btnSaveWav.setProperty("accent", "ok")
+        self.btnSaveWav.setMinimumHeight(38)
+        self.btnSaveWav.clicked.connect(self._save_wav)
         bClose = QPushButton("Закрыть")
         bClose.clicked.connect(self.accept)
-        bot.addWidget(bPlay); bot.addWidget(bStop); bot.addStretch(1); bot.addWidget(bSave); bot.addWidget(bClose)
+        bot.addWidget(self.btnListen); bot.addWidget(self.btnStop); bot.addStretch(1); bot.addWidget(self.btnSaveWav); bot.addWidget(bClose)
         lay.addLayout(bot)
 
+        self._apply_preset("roundsound")
+        self._show_info("Потяните зелёную и красную метки на волне, чтобы выбрать отрезок.")
+        for b in (self.btnListen, self.btnStop, self.btnSaveWav):
+            b.setEnabled(False)
         if initial_audio and Path(initial_audio).is_file():
             self._load_audio(initial_audio)
+
+    def _show_info(self, text: str) -> None:
+        self.lblInfo.setText(text)
+
+    def _on_wave_trim(self, start: float, end: float) -> None:
+        for sp, val in ((self.spStart, start), (self.spEnd, 0.0 if end >= self._dur - 0.005 else end)):
+            sp.blockSignals(True)
+            sp.setValue(val)
+            sp.blockSignals(False)
 
     def dragEnterEvent(self, e) -> None:
         if e.mimeData().hasUrls():
@@ -1899,15 +1998,19 @@ class SoundStudioDialog(QDialog):
 
     def _apply_preset(self, key: str) -> None:
         cfg = GOLDSRC_SOUND_PRESETS.get(key, GOLDSRC_SOUND_PRESETS["roundsound"])
+        self._preset = key
+        self.presetBar.select(key)
         self.cbSr.setCurrentIndex(0 if cfg["sample_rate"] >= 20000 else 1)
         self.cbBits.setCurrentIndex(0 if cfg["bits"] == 16 else 1)
         self.chkNorm.setChecked(cfg["normalize_db"] is not None)
         self.spFadeIn.setValue(int(cfg["fade_in_ms"]))
         self.spFadeOut.setValue(int(cfg["fade_out_ms"]))
-        if cfg["max_sec"] > 0.1 and self._dur > cfg["max_sec"]:
-            self.spEnd.setValue(min(self._dur, self.spStart.value() + float(cfg["max_sec"])))
-        elif cfg["max_sec"] <= 0.1:
-            self.spEnd.setValue(0.0)
+        self._apply_length_limit()
+
+    def _apply_length_limit(self) -> None:
+        limit = float(GOLDSRC_SOUND_PRESETS[self._preset]["max_sec"])
+        end = self.spStart.value() + limit
+        self.spEnd.setValue(end if limit > 0.1 and end < self._dur - 0.005 else 0.0)
         self._refresh_waveform()
 
     def _pick_audio(self) -> None:
@@ -1926,27 +2029,27 @@ class SoundStudioDialog(QDialog):
             self._sr = dec["sample_rate"]
             self._dur = dec["duration_sec"]
             self.edSrc.setText(str(self._src_path))
+            self.edSrc.setCursorPosition(0)
+            self.edSrc.setToolTip(str(self._src_path))
             self.spStart.blockSignals(True); self.spStart.setRange(0.0, max(0.5, self._dur)); self.spStart.setValue(0.0); self.spStart.blockSignals(False)
             self.spEnd.blockSignals(True); self.spEnd.setRange(0.0, max(0.5, self._dur)); self.spEnd.setValue(0.0); self.spEnd.blockSignals(False)
             extra = ""
             if self._src_path.suffix.lower() == ".wav":
                 au = inspect_goldsrc_wav(self._src_path)
-                extra = " | ✅ Уже подходит CS 1.6" if au["ok"] else f" | ⚠️ Проблемы: {au['issues'][0]}"
-            self.lblInfo.setText(
-                f"{self._src_path.name} | {self._dur:.2f} сек | {self._sr} Hz | {dec['orig_channels']} кан. ({dec['decoder']}){extra}"
-            )
-            self._refresh_waveform()
+                extra = "  ·  уже подходит CS 1.6" if au["ok"] else f"  ·  {au['issues'][0]}"
+            channels = {1: "моно", 2: "стерео"}.get(int(dec["orig_channels"]), f"каналов: {dec['orig_channels']}")
+            self._show_info(f"{self._src_path.name}  ·  {f'{self._dur:.2f}'.replace('.', ',')} с  ·  {self._sr} Гц  ·  {channels}{extra}")
+            self.wave.set_sound(self._samples, self._dur)
+            self._apply_length_limit()
+            for b in (self.btnListen, self.btnStop, self.btnSaveWav):
+                b.setEnabled(True)
         except Exception as exc:
-            QMessageBox.critical(self, "Ошибка декодирования звука", str(exc))
+            QMessageBox.critical(self, "Ошибка декодирования звука", friendly_error(exc))
 
     def _refresh_waveform(self) -> None:
         if self._samples is None:
             return
-        im = render_waveform_image(
-            self._samples, self._dur, self.spStart.value(), self.spEnd.value(),
-            width=max(500, self.lblWave.width() - 8), height=130,
-        )
-        self.lblWave.setPixmap(_pil_to_pix(im, max(500, self.lblWave.width() - 8), 130))
+        self.wave.set_range(self.spStart.value(), self.spEnd.value())
 
     def _preview_play(self) -> None:
         if self._samples is None:
@@ -1962,12 +2065,12 @@ class SoundStudioDialog(QDialog):
                 target_sr=int(self.cbSr.currentData()), bits=int(self.cbBits.currentData()),
                 trim_start_sec=self.spStart.value(), trim_end_sec=self.spEnd.value(),
                 gain_db=self.spGain.value(),
-                normalize_db=(-1.5 if self.chkNorm.isChecked() else None),
+                normalize_db=(GOLDSRC_SOUND_PRESETS[self._preset]["normalize_db"] if self.chkNorm.isChecked() else None),
                 fade_in_ms=self.spFadeIn.value(), fade_out_ms=self.spFadeOut.value(),
             )
             winsound.PlaySound(str(tmp_w), winsound.SND_FILENAME | winsound.SND_ASYNC)
         except Exception as exc:
-            QMessageBox.warning(self, "Ошибка прослушки", str(exc))
+            QMessageBox.warning(self, "Ошибка прослушки", friendly_error(exc))
 
     def _stop_play(self) -> None:
         if platform.system() == "Windows":
@@ -1979,7 +2082,7 @@ class SoundStudioDialog(QDialog):
 
     def _save_wav(self) -> None:
         if self._samples is None or self._src_path is None:
-            QMessageBox.warning(self, "Звуковая студия", "Сначала выберите аудиофайл!")
+            QMessageBox.warning(self, "Звуковая студия", "Сначала выберите аудиофайл.")
             return
         out_p, _ = QFileDialog.getSaveFileName(self, "Сохранить GoldSrc WAV", f"{self._src_path.stem}_cs16.wav", "CS 1.6 WAV (*.wav)")
         if not out_p:
@@ -1990,18 +2093,17 @@ class SoundStudioDialog(QDialog):
                 target_sr=int(self.cbSr.currentData()), bits=int(self.cbBits.currentData()),
                 trim_start_sec=self.spStart.value(), trim_end_sec=self.spEnd.value(),
                 gain_db=self.spGain.value(),
-                normalize_db=(-1.5 if self.chkNorm.isChecked() else None),
+                normalize_db=(GOLDSRC_SOUND_PRESETS[self._preset]["normalize_db"] if self.chkNorm.isChecked() else None),
                 fade_in_ms=self.spFadeIn.value(), fade_out_ms=self.spFadeOut.value(),
             )
             QMessageBox.information(
-                self, "Звук CS 1.6 готов!",
-                f"Сохранено: {res['wav_path']}\n\n"
-                f"Формат: {res['sample_rate']} Hz · Mono · {res['bits']}-bit PCM\n"
-                f"Длительность: {res['duration_sec']} сек | Вес: {res['wav_size'] // 1024} КБ\n"
-                f"Статус CS 1.6: {'✅ 100% совместим с GoldSrc!' if res['ok'] else 'Проверьте вес для FastDL'}",
+                self, "Звук CS 1.6 готов",
+                f"{res['wav_path']}\n\n"
+                f"{res['sample_rate']} Гц, моно, {res['bits']} бит, {res['duration_sec']} с, {res['wav_size'] // 1024} КБ\n"
+                f"{'Подходит для CS 1.6.' if res['ok'] else 'Файл тяжёлый для быстрой загрузки, проверьте вес.'}",
             )
         except Exception as exc:
-            QMessageBox.critical(self, "Ошибка сохранения WAV", str(exc))
+            QMessageBox.critical(self, "Ошибка сохранения WAV", friendly_error(exc))
 
     def _batch_folder(self) -> None:
         in_d = QFileDialog.getExistingDirectory(self, "Папка с исходными MP3 / WAV треками")
@@ -2010,22 +2112,27 @@ class SoundStudioDialog(QDialog):
         out_d = QFileDialog.getExistingDirectory(self, "Куда сохранить готовые CS 1.6 WAV")
         if not out_d:
             return
-        pk = "fastdl_lite" if int(self.cbSr.currentData()) == 11025 else ("roundsound" if self.spFadeOut.value() >= 400 else "weapon_sfx")
+        opts = {
+            "sample_rate": int(self.cbSr.currentData()), "bits": int(self.cbBits.currentData()), "gain_db": self.spGain.value(),
+            "fade_in_ms": self.spFadeIn.value(), "fade_out_ms": self.spFadeOut.value(),
+        }
+        if not self.chkNorm.isChecked():
+            opts["normalize_db"] = None
 
         def _done(res: dict[str, Any]) -> None:
             msg = f"Конвертировано: {res['converted']} из {res['total']} файлов\nПапка: {res['out_dir']}"
             if res["errors"]:
                 msg += "\n\nОшибки:\n" + "\n".join(res["errors"][:8])
-            QMessageBox.information(self, "Пакетная конвертация завершена!", msg)
+            QMessageBox.information(self, "Пакетная конвертация завершена", msg)
 
-        _run_async_dlg(self, "Пакетная конвертация папки в CS 1.6 WAV...", batch_convert_folder_to_goldsrc_wav, _done, "Ошибка пакетной конвертации", in_d, out_d, pk)
+        _run_async_dlg(self, "Пакетная конвертация папки в CS 1.6 WAV...", batch_convert_folder_to_goldsrc_wav, _done, "Ошибка пакетной конвертации", in_d, out_d, self._preset, opts)
 
 
 # ===========================================================================
 # 4. FEATURE 4b: SprayCreatorDialog (1-Click CS 1.6 tempdecal.wad Spray)
 # ===========================================================================
 
-class SprayCreatorDialog(QDialog):
+class SprayCreatorDialog(StudioDialog):
     """1-Click CS 1.6 Custom Spray Builder (tempdecal.wad <= 12288px + zero-#0000FF transparency)."""
 
     def __init__(self, parent=None) -> None:
@@ -2036,16 +2143,13 @@ class SprayCreatorDialog(QDialog):
         self.resize(840, 600)
 
         lay = QVBoxLayout(self)
-        lay.addWidget(_step_banner(
-            "🎨 Перетащите любую картинку или логотип — программа сама подберёт максимальный законный размер CS 1.6 "
-            "(строго ≤ 12288 пикселей, чтобы игра НЕ сбрасывала спрей в оранжевую лямбду!), уберёт фон без синей каймы и соберёт tempdecal.wad!"
-        ))
+        lay.addWidget(_step_banner("Перетащите картинку или логотип. Программа подберёт наибольший допустимый размер (до 12288 пикселей), уберёт фон и соберёт tempdecal.wad."))
 
         mid = QHBoxLayout()
         self.lblPrev = QLabel("Перетащите картинку сюда или нажмите «Выбрать картинку»")
         self.lblPrev.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lblPrev.setMinimumSize(360, 300)
-        self.lblPrev.setStyleSheet("background: #10151E; border: 1px solid #2D394D; border-radius: 6px; color: #9BAAC0;")
+        set_qss(self.lblPrev, "background: #10151E; border: 1px solid #2D394D; border-radius: 6px; color: #9BAAC0;")
         mid.addWidget(self.lblPrev, 3)
 
         ctl = QVBoxLayout()
@@ -2105,28 +2209,29 @@ class SprayCreatorDialog(QDialog):
 
         self.lblMeta = QLabel("Размер: авто-подбор под лимит CS 1.6 (≤ 12288 px)")
         self.lblMeta.setWordWrap(True)
-        self.lblMeta.setStyleSheet("color: #5CE69A; font-weight: 600;")
+        set_qss(self.lblMeta, "color: #5CE69A; font-weight: 600;")
         ctl.addWidget(self.lblMeta)
         ctl.addStretch(1)
+        mid.addLayout(ctl, 2)
+        lay.addLayout(mid, 1)
 
         save_r = QHBoxLayout()
-        bSave = QPushButton("💾 Сохранить tempdecal.wad...")
+        bSave = QPushButton("💾 Сохранить tempdecal.wad…")
         bSave.setProperty("accent", "ok")
         bSave.setMinimumHeight(36)
         bSave.clicked.connect(self._save_wad)
-        bInstallSteam = QPushButton("🚀 В Steam cstrike/")
-        bInstallSteam.setProperty("accent", "sparta")
+        bInstallSteam = QPushButton("Поставить в игру")
+        bInstallSteam.setIcon(get_icon("import", size=16))
+        bInstallSteam.setToolTip("Записать tempdecal.wad в cstrike установленной Steam CS 1.6")
         bInstallSteam.setMinimumHeight(36)
         bInstallSteam.clicked.connect(self._install_to_steam_cs16)
-        save_r.addWidget(bSave, 2)
-        save_r.addWidget(bInstallSteam, 1)
-        ctl.addLayout(save_r)
-
         bClose = QPushButton("Закрыть")
         bClose.clicked.connect(self.accept)
-        ctl.addWidget(bClose)
-        mid.addLayout(ctl, 2)
-        lay.addLayout(mid, 1)
+        save_r.addWidget(bInstallSteam)
+        save_r.addStretch(1)
+        save_r.addWidget(bSave)
+        save_r.addWidget(bClose)
+        lay.addLayout(save_r)
 
     def dragEnterEvent(self, e) -> None:
         if e.mimeData().hasUrls():
@@ -2177,7 +2282,7 @@ class SprayCreatorDialog(QDialog):
         comp = compose_sprite_preview_on_bg(prev_im, bg_mode="dust2", tex_format=3, canvas_w=360, canvas_h=300, zoom=2.0)
         self.lblPrev.setPixmap(_pil_to_pix(comp, 360, 300))
         self.lblMeta.setText(
-            f"✅ Законный размер CS 1.6: {res['width']}×{res['height']} px "
+            f"Законный размер CS 1.6: {res['width']}×{res['height']} px "
             f"({res['pixels']} / {res['max_pixels']} px) | Вес: {res['wad_size'] // 1024} КБ"
         )
 
@@ -2196,7 +2301,7 @@ class SprayCreatorDialog(QDialog):
 
     def _save_wad(self) -> None:
         if self._src_img is None:
-            QMessageBox.warning(self, "Спрей CS 1.6", "Сначала выберите картинку или сгенерируйте бренд-спрей!")
+            QMessageBox.warning(self, "Спрей CS 1.6", "Сначала выберите картинку или сгенерируйте бренд-спрей.")
             return
         out_p, _ = QFileDialog.getSaveFileName(self, "Сохранить спрей CS 1.6", "tempdecal.wad", "GoldSrc WAD3 (*.wad)")
         if not out_p:
@@ -2204,16 +2309,16 @@ class SprayCreatorDialog(QDialog):
         res = self._write_spray_target(out_p)
         ro_note = "Атрибут «Только чтение» установлен автоматически." if self.chkReadOnly.isChecked() else "В свойствах файла рекомендуется включить «Только чтение»."
         QMessageBox.information(
-            self, "Спрей tempdecal.wad готов!",
+            self, "Спрей tempdecal.wad готов",
             f"Сохранено: {res['wad_path']}\n"
             f"Размер: {res['width']}×{res['height']} px ({res['pixels']} / 12288 px)\n"
             f"{ro_note}\n\n"
-            "Если в cstrike/ есть файл custom.hpk — удалите его, чтобы CS 1.6 подхватила новый спрей!",
+            "Если в cstrike/ есть файл custom.hpk — удалите его, чтобы CS 1.6 подхватила новый спрей.",
         )
 
     def _install_to_steam_cs16(self) -> None:
         if self._src_img is None:
-            QMessageBox.warning(self, "Спрей CS 1.6", "Сначала выберите картинку или сгенерируйте бренд-спрей!")
+            QMessageBox.warning(self, "Спрей CS 1.6", "Сначала выберите картинку или сгенерируйте бренд-спрей.")
             return
         cs_dir = discover_tools().get("cs16_dir")
         if not cs_dir or not Path(cs_dir).is_dir():
@@ -2222,7 +2327,7 @@ class SprayCreatorDialog(QDialog):
         dst = Path(cs_dir) / "tempdecal.wad"
         res = self._write_spray_target(dst)
         QMessageBox.information(
-            self, "Спрей установлен в Steam CS 1.6!",
+            self, "Спрей установлен в Steam CS 1.6",
             f"Установлено: {res['wad_path']}\nРазмер: {res['width']}×{res['height']} px · Read-Only: {'Да' if self.chkReadOnly.isChecked() else 'Нет'}\n"
             "Не открывайте вкладку смены спрея в настройках CS 1.6 (и при необходимости удалите cstrike/custom.hpk).",
         )
@@ -2232,7 +2337,7 @@ class SprayCreatorDialog(QDialog):
 # 5. FEATURE 5: CrosshairStudioDialog (Crosshairs + AWP Scopes -> .spr + .txt)
 # ===========================================================================
 
-class CrosshairStudioDialog(QDialog):
+class CrosshairStudioDialog(StudioDialog):
     """Visual CS 1.6 Crosshair & Sniper Scope Designer (.spr + weapon_*.txt)."""
 
     def __init__(self, parent=None) -> None:
@@ -2242,18 +2347,12 @@ class CrosshairStudioDialog(QDialog):
         self.resize(820, 560)
 
         lay = QVBoxLayout(self)
-        lay.addWidget(_step_banner(
-            "🎯 Выберите готовый стиль прицела или AWP-сетки, настройте цвет и толщину прямо поверх фона de_dust2 — "
-            "и сохраните идеально отцентрированный .spr + готовый weapon_*.txt в 1 клик!"
-        ))
+        lay.addWidget(_step_banner("Выберите стиль прицела или сетки AWP, настройте цвет и толщину. Сохраняется отцентрованный .spr и готовый weapon_*.txt."))
 
-        pr_r = QHBoxLayout()
-        for pk, pcfg in CROSSHAIR_PRESETS.items():
-            bp = QPushButton(pcfg["name_ru"].split("(")[0].strip())
-            bp.setToolTip(pcfg["name_ru"])
-            bp.clicked.connect(lambda _=False, k=pk: self._apply_preset(k))
-            pr_r.addWidget(bp)
-        lay.addLayout(pr_r)
+        icons = {"red_dot": "dot", "esports_circle": "circle_cross", "sparta_gold": "star", "awp_pro_scope": "search", "awp_neon_scope": "bolt"}
+        self.presetBar = PresetBar([(k, c["name_ru"], icons.get(k, "target"), c.get("hint_ru", "")) for k, c in CROSSHAIR_PRESETS.items()])
+        self.presetBar.picked.connect(self._apply_preset)
+        lay.addWidget(self.presetBar)
 
         mid = QHBoxLayout()
         left = QVBoxLayout()
@@ -2266,7 +2365,8 @@ class CrosshairStudioDialog(QDialog):
         self.lblPrev = QLabel()
         self.lblPrev.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lblPrev.setMinimumSize(380, 340)
-        self.lblPrev.setStyleSheet("background: #10151E; border: 1px solid #2D394D; border-radius: 6px;")
+        self.lblPrev.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Ignored)
+        set_qss(self.lblPrev, "background: #10151E; border: 1px solid #2D394D; border-radius: 6px;")
         left.addWidget(self.lblPrev, 1)
         mid.addLayout(left, 3)
 
@@ -2298,32 +2398,35 @@ class CrosshairStudioDialog(QDialog):
         self.chkOut = QCheckBox("Чёрная обводка (лучше видно на светлом)"); self.chkOut.setChecked(True); self.chkOut.toggled.connect(self._render)
         f.addRow(self.chkDot); f.addRow(self.chkOut)
 
-        self.btnCol = QPushButton("#00FF55")
+        self.btnCol = ColorButton("#00FF55")
         self.btnCol.clicked.connect(self._pick_col)
         f.addRow("Цвет:", self.btnCol)
 
         self.edWpn = QLineEdit("weapon_ak47")
-        f.addRow("Файл weapon_*.txt:", self.edWpn)
+        f.addRow("Для оружия:", self.edWpn)
 
         self.edSprName = QLineEdit("sparta_crosshair")
         f.addRow("Имя .spr:", self.edSprName)
 
-        bSave = QPushButton("💾 Сохранить .spr + weapon_*.txt...")
-        bSave.setProperty("accent", "ok")
-        bSave.setMinimumHeight(38)
-        bSave.clicked.connect(self._save_pack)
-        f.addRow(bSave)
-
-        bClose = QPushButton("Закрыть")
-        bClose.clicked.connect(self.accept)
-        f.addRow(bClose)
         mid.addWidget(form_w, 2)
         lay.addLayout(mid, 1)
 
-        self._render()
+        bot = QHBoxLayout()
+        bSave = QPushButton("💾 Сохранить прицел…")
+        bSave.setToolTip("Файл .spr и готовый weapon_*.txt")
+        bSave.setProperty("accent", "ok")
+        bSave.setMinimumHeight(38)
+        bSave.clicked.connect(self._save_pack)
+        bClose = QPushButton("Закрыть")
+        bClose.clicked.connect(self.accept)
+        bot.addStretch(1); bot.addWidget(bSave); bot.addWidget(bClose)
+        lay.addLayout(bot)
+
+        self._apply_preset(next(iter(CROSSHAIR_PRESETS)))
 
     def _apply_preset(self, key: str) -> None:
         cfg = CROSSHAIR_PRESETS[key]
+        self.presetBar.select(key)
         for i in range(self.cbStyle.count()):
             if self.cbStyle.itemData(i) == cfg["style"]:
                 self.cbStyle.setCurrentIndex(i); break
@@ -2359,8 +2462,13 @@ class CrosshairStudioDialog(QDialog):
             color_hex=self._color.name(),
         )
         zoom = 1.0 if im.width >= 200 else 3.0
-        comp = compose_sprite_preview_on_bg(im, bg_mode=str(self.cbBg.currentData() or "dust2"), tex_format=3, canvas_w=380, canvas_h=340, zoom=zoom)
-        self.lblPrev.setPixmap(_pil_to_pix(comp, 380, 340))
+        cw, ch = max(380, self.lblPrev.width() - 4), max(340, self.lblPrev.height() - 4)
+        comp = compose_sprite_preview_on_bg(im, bg_mode=str(self.cbBg.currentData() or "dust2"), tex_format=3, canvas_w=cw, canvas_h=ch, zoom=zoom)
+        self.lblPrev.setPixmap(_pil_to_pix(comp, cw, ch))
+
+    def resizeEvent(self, e) -> None:
+        super().resizeEvent(e)
+        QTimer.singleShot(0, self._render)
 
     def _save_pack(self) -> None:
         d = QFileDialog.getExistingDirectory(self, "Выберите папку для сохранения .spr и weapon_*.txt (например cstrike/sprites)")
@@ -2374,7 +2482,7 @@ class CrosshairStudioDialog(QDialog):
             color_hex=self._color.name(),
         )
         QMessageBox.information(
-            self, "Прицел CS 1.6 готов!",
+            self, "Прицел CS 1.6 готов",
             f"Создано:\n• {res['spr_path']} ({res['spr_size'] // 1024} КБ)\n• {res['txt_path']}\n\n"
             "Скопируйте оба файла в cstrike/sprites/!",
         )
@@ -2418,7 +2526,7 @@ class _SkyDragPreview(QLabel):
         self.setCursor(Qt.CursorShape.OpenHandCursor)
 
 
-class SkyboxStudioDialog(QDialog):
+class SkyboxStudioDialog(StudioDialog):
     """CS 1.6 Skybox Studio: 6 seamless procedural skies + 360° Panorama -> 6 GoldSrc TGA faces + 3D viewer."""
 
     def __init__(self, parent=None) -> None:
@@ -2430,11 +2538,7 @@ class SkyboxStudioDialog(QDialog):
         self.resize(880, 610)
 
         lay = QVBoxLayout(self)
-        lay.addWidget(_step_banner(
-            "🌌 Выберите готовое бесшовное небо ИЛИ загрузите свою 360°-панораму (JPG/PNG).  "
-            "Зажмите мышь прямо на небе, чтобы покрутить обзор 360°, затем нажмите «Сохранить 6 граней .tga» "
-            "— правильные повороты GoldSrc (up/dn/lf/rt/ft/bk) проставляются автоматически!"
-        ))
+        lay.addWidget(_step_banner("Выберите готовое небо или загрузите панораму 360° (JPG, PNG). Потяните изображение мышью, чтобы осмотреться, затем сохраните 6 граней .tga."))
 
         pr_r = QHBoxLayout()
         for pk, pcfg in SKYBOX_PRESETS.items():
@@ -2446,7 +2550,7 @@ class SkyboxStudioDialog(QDialog):
         self.lbl3d = _SkyDragPreview()
         self.lbl3d.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lbl3d.setMinimumSize(640, 290)
-        self.lbl3d.setStyleSheet("background: #0D1118; border: 1px solid #2D394D; border-radius: 6px;")
+        set_qss(self.lbl3d, "background: #0D1118; border: 1px solid #2D394D; border-radius: 6px;")
         self.lbl3d.viewChanged.connect(lambda _y, _p: self._render_3d())
         lay.addWidget(self.lbl3d, 1)
 
@@ -2458,10 +2562,10 @@ class SkyboxStudioDialog(QDialog):
             im_l = QLabel()
             im_l.setFixedSize(96, 96)
             im_l.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            im_l.setStyleSheet("border: 1px solid #30415C; background: #10151E;")
+            set_qss(im_l, "border: 1px solid #30415C; background: #10151E;")
             cap = QLabel(fk.upper())
             cap.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            cap.setStyleSheet("color: #F6C453; font-size: 11px; font-weight: 600;")
+            set_qss(cap, "color: #F6C453; font-size: 11px; font-weight: 600;")
             box.addWidget(im_l); box.addWidget(cap)
             self._face_lbls[fk] = im_l
             f_row.addLayout(box)
@@ -2480,7 +2584,7 @@ class SkyboxStudioDialog(QDialog):
         self.cbSkyRes.addItem("256×256 (Стандарт CS 1.6)", 256)
         self.cbSkyRes.addItem("512×512 (HD OpenGL)", 512)
         self.cbSkyRes.currentIndexChanged.connect(self._rebuild_faces)
-        self.chkSkyBmp = QCheckBox("+ .bmp")
+        self.chkSkyBmp = QCheckBox("и .bmp")
         ctl.addWidget(bPano)
         ctl.addWidget(bInsp)
         ctl.addWidget(QLabel("Имя:"))
@@ -2524,7 +2628,11 @@ class SkyboxStudioDialog(QDialog):
 
     def _rebuild_faces(self) -> None:
         sz = int(self.cbSkyRes.currentData() or 256)
-        self._faces = generate_skybox_faces(self._preset_key, face_size=sz, equirect_img=self._equirect)
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            self._faces = generate_skybox_faces(self._preset_key, face_size=sz, equirect_img=self._equirect)
+        finally:
+            QApplication.restoreOverrideCursor()
         for fk, lbl in self._face_lbls.items():
             lbl.setPixmap(_pil_to_pix(self._faces[fk], 94, 94))
         self._render_3d()
@@ -2550,11 +2658,11 @@ class SkyboxStudioDialog(QDialog):
             self._render_3d()
         msg = f"Небо: {rep['sky_name']} · Найдено граней: {rep['found_count']}/6\n"
         if rep["missing"]:
-            msg += f"❌ Отсутствуют: {', '.join(rep['missing'])}\n"
+            msg += f"Отсутствуют: {', '.join(rep['missing'])}\n"
         if rep["warnings"]:
-            msg += "⚠ Предупреждения:\n- " + "\n- ".join(rep["warnings"])
+            msg += "Предупреждения:\n- " + "\n- ".join(rep["warnings"])
         elif not rep["missing"]:
-            msg += "✅ Все 6 граней TGA валидны для CS 1.6 (uncompressed 24/32-bit)!"
+            msg += "Все 6 граней TGA валидны для CS 1.6 (uncompressed 24/32-bit)."
         QMessageBox.information(self, "Проверка скайбокса CS 1.6", msg)
 
     def _save_skybox(self) -> None:
@@ -2568,7 +2676,7 @@ class SkyboxStudioDialog(QDialog):
                 q = im.convert("RGB").quantize(colors=256, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.FLOYDSTEINBERG)
                 q.save(Path(d) / f"{clean_sky}{fk}.bmp", format="BMP")
         QMessageBox.information(
-            self, "Небо CS 1.6 готово!",
+            self, "Небо CS 1.6 готово",
             f"Сохранено 6 бесшовных 24-bit TGA-файлов{' (+ 6 BMP)' if self.chkSkyBmp.isChecked() else ''} в:\n{d}\n\n"
             f"Чтобы включить на сервере CS 1.6:\n  sv_skyname {clean_sky}",
         )
@@ -2590,10 +2698,10 @@ class SkyboxStudioDialog(QDialog):
             write_goldsrc_tga_24(im, tmp_env / f"{clean_sky}{fk}.tga")
         res = apply_skybox_to_bsp_and_fastdl(bsp_in, bsp_out, clean_sky, tmp_env, also_update_res=True, also_build_fastdl_bz2=True)
         QMessageBox.information(
-            self, "Небо установлено на карту!",
+            self, "Небо установлено на карту",
             f"Карта: {res['bsp_path']}\n"
             f"Небо (worldspawn skyname): {res['old_skyname'] or '(по умолч.)'} → {res['new_skyname']}\n"
-            f"Скопировано в gfx/env/: {res['tgas_installed']} TGA · Обновлён .res · FastDL .bz2: {res['bz2_files_created']} файлов!",
+            f"Скопировано в gfx/env/: {res['tgas_installed']} TGA · Обновлён .res · FastDL .bz2: {res['bz2_files_created']} файлов.",
         )
 
 
@@ -2601,7 +2709,7 @@ class SkyboxStudioDialog(QDialog):
 # 7. FEATURE 10: ServerAuditorDialog (Full cstrike/ Audit + 1-Click Auto-Heal)
 # ===========================================================================
 
-class ServerAuditorDialog(QDialog):
+class ServerAuditorDialog(StudioDialog):
     """Complete cstrike/ Server Health Auditor & 1-Click Auto-Healer (Models + Sprites + WAV + FastDL)."""
 
     def __init__(self, parent=None) -> None:
@@ -2611,17 +2719,14 @@ class ServerAuditorDialog(QDialog):
         self.resize(980, 640)
 
         lay = QVBoxLayout(self)
-        lay.addWidget(_step_banner(
-            "🚀 Укажите папку cstrike/ вашего сервера — ревизор за секунды проверит ВСЕ модели (.mdl), спрайты (.spr) и звуки (.wav), "
-            "найдёт скрытые причины вылетов, тишины в звуках, битых *T.mdl и превышения 512 precache — и починит всё одной кнопкой!"
-        ))
+        lay.addWidget(_step_banner("Укажите папку cstrike/ сервера. Проверка найдёт причины вылетов и тишины, битые *T.mdl и превышение 512 precache. Большую часть можно исправить автоматически."))
 
         top = QHBoxLayout()
         self.edDir = QLineEdit()
         self.edDir.setPlaceholderText("Путь к папке cstrike/ сервера CS 1.6...")
         bPick = QPushButton("📂 Выбрать папку cstrike/...")
         bPick.clicked.connect(self._pick_dir)
-        bScan = QPushButton("🔍 Проверить сервер!")
+        bScan = QPushButton("🔍 Проверить сервер")
         bScan.setProperty("accent", "sparta")
         bScan.clicked.connect(self._run_scan)
         top.addWidget(self.edDir, 1); top.addWidget(bPick); top.addWidget(bScan)
@@ -2629,10 +2734,11 @@ class ServerAuditorDialog(QDialog):
 
         self.lblSummary = QLabel("Ожидание проверки...")
         self.lblSummary.setWordWrap(True)
-        self.lblSummary.setStyleSheet("font-size: 13px; font-weight: 700; color: #F6C453; padding: 4px 0;")
+        set_qss(self.lblSummary, "font-size: 13px; font-weight: 700; color: #F6C453; padding: 4px 0;")
         lay.addWidget(self.lblSummary)
 
         self.tbl = QTableWidget(0, 4)
+        self.tbl.setProperty("emptyText", "Выберите папку cstrike/ и нажмите «Проверить сервер»")
         self.tbl.setHorizontalHeaderLabels(["Статус", "Файл", "Проблема", "Авто-починка"])
         self.tbl.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         self.tbl.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
@@ -2641,7 +2747,7 @@ class ServerAuditorDialog(QDialog):
         lay.addWidget(self.tbl, 1)
 
         bot = QHBoxLayout()
-        bFix = QPushButton("⚡ Починить найденное автоматически (с резервной копией .bak)!")
+        bFix = QPushButton("⚡ Починить найденное автоматически (с резервной копией .bak)")
         bFix.setProperty("accent", "ok")
         bFix.setMinimumHeight(38)
         bFix.clicked.connect(self._run_autofix)
@@ -2668,7 +2774,7 @@ class ServerAuditorDialog(QDialog):
             self._last_report = rep
             sc = rep["health_score"]
             col = "#5CE69A" if sc >= 85 else ("#FFB84D" if sc >= 55 else "#FF6B6B")
-            self.lblSummary.setStyleSheet(f"font-size: 13px; font-weight: 700; color: {col}; padding: 4px 0;")
+            set_qss(self.lblSummary, f"font-size: 13px; font-weight: 700; color: {col}; padding: 4px 0;")
             self.lblSummary.setText(
                 f"Здоровье сервера: {sc}/100  |  Моделей: {rep['models_scanned']} · Спрайтов: {rep['sprites_scanned']} · Звуков: {rep['wavs_scanned']}  |  "
                 f"Precache: ~{rep['precache_estimate']}/512  |  FastDL: {rep['total_mb']} МБ  |  "
@@ -2678,7 +2784,7 @@ class ServerAuditorDialog(QDialog):
             for it in rep["findings"]:
                 r = self.tbl.rowCount()
                 self.tbl.insertRow(r)
-                sev = "🔴 ОШИБКА" if it["severity"] == "error" else "🟡 ВНИМАНИЕ"
+                sev = "🔴 Ошибка" if it["severity"] == "error" else "🟡 Внимание"
                 self.tbl.setItem(r, 0, QTableWidgetItem(sev))
                 self.tbl.setItem(r, 1, QTableWidgetItem(it["rel"]))
                 self.tbl.setItem(r, 2, QTableWidgetItem(it["message"]))
@@ -2698,7 +2804,7 @@ class ServerAuditorDialog(QDialog):
             if res["failed"]:
                 lines.append("\nНе удалось:")
                 lines.extend(res["failed"][:10])
-            QMessageBox.information(self, "Авто-лечение завершено!", "\n".join(lines))
+            QMessageBox.information(self, "Авто-лечение завершено", "\n".join(lines))
             self._run_scan()
 
         _run_async_dlg(self, "Автоматическое лечение WAV / *T.mdl / тяжёлых SPR...", autofix_cs16_server_issues, _done, "Ошибка авто-починки", findings, True)
@@ -2717,7 +2823,7 @@ class ServerAuditorDialog(QDialog):
 # 8. FEATURE 8: SpriteAmxxDialog (1-Click AMXX 1.10 + ReAPI Plugin for Sprites)
 # ===========================================================================
 
-class SpriteAmxxDialog(QDialog):
+class SpriteAmxxDialog(StudioDialog):
     """Generate & compile a warning-free AMXX 1.10 + ReAPI .sma plugin directly from Sprite Studio."""
 
     def __init__(self, sprite_name: str = "sparta_vip.spr", num_frames: int = 1, parent=None) -> None:
@@ -2729,10 +2835,7 @@ class SpriteAmxxDialog(QDialog):
         self.resize(780, 580)
 
         lay = QVBoxLayout(self)
-        lay.addWidget(_step_banner(
-            "🔌 Выберите назначение спрайта — студия сгенерирует чистый, рабочий плагин AMXX 1.10 + ReAPI (.sma) "
-            "с уже прописанным именем файла и сразу проверит сборку через amxxpc.exe!"
-        ))
+        lay.addWidget(_step_banner("Выберите назначение спрайта. Программа напишет плагин AMXX 1.10 с ReAPI под ваш файл и проверит его сборку."))
 
         f = QFormLayout()
         self.cbTpl = QComboBox()
@@ -2757,18 +2860,18 @@ class SpriteAmxxDialog(QDialog):
         lay.addLayout(f)
 
         self.txtCode = QPlainTextEdit()
-        self.txtCode.setStyleSheet("font-family: Consolas, monospace; font-size: 11px;")
+        set_qss(self.txtCode, "font-family: Consolas, monospace; font-size: 11px;")
         lay.addWidget(self.txtCode, 1)
 
         bot = QHBoxLayout()
         bSave = QPushButton("💾 Сохранить .sma...")
         bSave.clicked.connect(self._save_sma)
-        bComp = QPushButton("⚙ Скомпилировать в .amxx (amxxpc.exe)...")
+        bComp = QPushButton("⚙ Скомпилировать .amxx…")
         bComp.setProperty("accent", "ok")
         bComp.clicked.connect(self._compile_sma)
         bClose = QPushButton("Закрыть")
         bClose.clicked.connect(self.accept)
-        bot.addWidget(bSave); bot.addWidget(bComp); bot.addStretch(1); bot.addWidget(bClose)
+        bot.addWidget(bSave); bot.addStretch(1); bot.addWidget(bComp); bot.addWidget(bClose)
         lay.addLayout(bot)
 
         self._regen()
@@ -2803,8 +2906,8 @@ class SpriteAmxxDialog(QDialog):
         def _done(res: dict[str, Any]) -> None:
             if res["ok"]:
                 QMessageBox.information(
-                    self, "Плагин скомпилирован!",
-                    f"✅ Успешно (0 ошибок, предупреждений: {res['warnings']})!\n\n• {sma_p}\n• {res['amxx_path']}",
+                    self, "Плагин скомпилирован",
+                    f"Успешно (0 ошибок, предупреждений: {res['warnings']}).\n\n• {sma_p}\n• {res['amxx_path']}",
                 )
             else:
                 QMessageBox.warning(self, "Ошибки компиляции", res["output"][:1200])
@@ -2816,7 +2919,7 @@ class SpriteAmxxDialog(QDialog):
 # 9. v3.1.0: AddExternalMeshLayerDialog (Attach External 3D Mesh + Material Layer)
 # ===========================================================================
 
-class AddExternalMeshLayerDialog(QDialog):
+class AddExternalMeshLayerDialog(StudioDialog):
     """Beginner-friendly dialog to attach an external 3D mesh (.mdl/.obj/.glb/.stl) as an independent material layer."""
 
     def __init__(self, target_mdl: MdlModel, parent=None) -> None:
@@ -2828,11 +2931,7 @@ class AddExternalMeshLayerDialog(QDialog):
 
         lay = QVBoxLayout(self)
         lay.setSpacing(8)
-        lay.addWidget(_step_banner(
-            "📦 Выберите любой 3D-меш (.mdl, .obj, .glb, .stl — например колбу с плазмой, маску, щиток, голографический прицел), "
-            "при желании назначьте свою текстуру PNG и материал GoldSrc (Fullbright / Additive / Masked / Chrome) — "
-            "оригинальные меши и текстуры вашей модели останутся нетронутыми!"
-        ))
+        lay.addWidget(_step_banner("Добавляет к модели отдельный 3D-меш (.mdl, .obj, .glb, .stl) со своей текстурой и материалом. Исходные меши и текстуры не меняются."))
 
         fm = QFormLayout()
         fm.setSpacing(6)
@@ -3201,7 +3300,7 @@ class OverlayPngCanvas(QWidget):
             self.wheelScaled.emit(step * 0.05)
 
 
-class OverlayPngFitDialog(QDialog):
+class OverlayPngFitDialog(StudioDialog):
     """
     Visual 2D + Live 3D PNG Fitter for Overlay Layers (Грим / Свечение плазмы / Неон / Тату):
     Load any PNG/JPG/WEBP, cut out black/white/corner background in 1 click, drag/scale/stretch/rotate
@@ -3253,11 +3352,7 @@ class OverlayPngFitDialog(QDialog):
         root_lay.setContentsMargins(12, 10, 12, 10)
         root_lay.setSpacing(8)
 
-        root_lay.addWidget(_step_banner(
-            "Шаг 1: Выберите или перетащите готовую картинку (PNG / JPG / WEBP — грим, плазма, глаза, логотип).  "
-            "Шаг 2: Перетяните её мышью прямо по текстуре (UV-сетка покажет лицо / обойму / корпус) и при необходимости уберите фон в 1 клик.  "
-            "Шаг 3: Смотрите живой 3D-результат в главном окне и нажмите «Применить на слой»!"
-        ))
+        root_lay.addWidget(_step_banner("Выберите картинку или перетащите её на текстуру, подвиньте мышью и при необходимости уберите фон. Результат сразу виден в главном окне."))
 
         body = QHBoxLayout()
         body.setSpacing(12)
@@ -3301,7 +3396,7 @@ class OverlayPngFitDialog(QDialog):
         left_col.addWidget(self.canvas, 1)
 
         hint = QLabel("Мышь: ЛКМ — двигать  ·  Жёлтые углы — размер  ·  Колёсико — масштаб  ·  Shift + Колёсико — поворот")
-        hint.setStyleSheet("color: #8498B5; font-size: 11px;")
+        set_qss(hint, "color: #8498B5; font-size: 11px;")
         hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         left_col.addWidget(hint)
         body.addLayout(left_col, 3)
@@ -3331,15 +3426,15 @@ class OverlayPngFitDialog(QDialog):
 
         self.lblImgInfo = QLabel("Картинка не выбрана (можно перетащить мышью слева)")
         self.lblImgInfo.setWordWrap(True)
-        self.lblImgInfo.setStyleSheet("color: #93A6C2; font-size: 11px;")
+        set_qss(self.lblImgInfo, "color: #93A6C2; font-size: 11px;")
         vs.addWidget(self.lblImgInfo)
 
         qrow = QHBoxLayout()
         qrow.setSpacing(4)
-        bFlipH = QPushButton("⇄ H"); bFlipH.setStyleSheet("padding: 4px 6px;"); bFlipH.setToolTip("Отразить по горизонтали"); bFlipH.clicked.connect(self._toggle_flip_h)
-        bFlipV = QPushButton("⇅ V"); bFlipV.setStyleSheet("padding: 4px 6px;"); bFlipV.setToolTip("Отразить по вертикали"); bFlipV.clicked.connect(self._toggle_flip_v)
-        bCenter = QPushButton("Центр"); bCenter.setStyleSheet("padding: 4px 6px;"); bCenter.clicked.connect(self._center_stamp)
-        bFitFull = QPushButton("1:1 Лист"); bFitFull.setStyleSheet("padding: 4px 6px;"); bFitFull.setToolTip("Растянуть ровно 1:1 на всю текстуру (идеально для файла из Photoshop)"); bFitFull.clicked.connect(self._fit_full_canvas)
+        bFlipH = QPushButton("⇄ H"); set_qss(bFlipH, "padding: 4px 6px;"); bFlipH.setToolTip("Отразить по горизонтали"); bFlipH.clicked.connect(self._toggle_flip_h)
+        bFlipV = QPushButton("⇅ V"); set_qss(bFlipV, "padding: 4px 6px;"); bFlipV.setToolTip("Отразить по вертикали"); bFlipV.clicked.connect(self._toggle_flip_v)
+        bCenter = QPushButton("Центр"); set_qss(bCenter, "padding: 4px 6px;"); bCenter.clicked.connect(self._center_stamp)
+        bFitFull = QPushButton("1:1 Лист"); set_qss(bFitFull, "padding: 4px 6px;"); bFitFull.setToolTip("Растянуть ровно 1:1 на всю текстуру (идеально для файла из Photoshop)"); bFitFull.clicked.connect(self._fit_full_canvas)
         for b in (bFlipH, bFlipV, bCenter, bFitFull):
             qrow.addWidget(b, 1)
         vs.addLayout(qrow)
@@ -3427,7 +3522,7 @@ class OverlayPngFitDialog(QDialog):
             bt = QPushButton(f" {t_lbl}")
             if t_hx:
                 bt.setIcon(make_color_dot_icon(t_hx, 12))
-            bt.setStyleSheet("padding: 4px 6px; font-size: 11px; text-align: left;")
+            set_qss(bt, "padding: 4px 6px; font-size: 11px; text-align: left;")
             bt.clicked.connect(lambda _=False, hx=t_hx: self._set_tint(hx))
             tg.addWidget(bt, ti // 4, ti % 4)
         vc.addLayout(tg)
@@ -3519,7 +3614,7 @@ class OverlayPngFitDialog(QDialog):
         try:
             im = Image.open(path).convert("RGBA")
         except Exception as exc:
-            QMessageBox.warning(self, "Не удалось открыть картинку", str(exc))
+            QMessageBox.warning(self, "Не удалось открыть картинку", friendly_error(exc))
             return
         self._raw_stamp_im = im
         self._raw_stamp_path = str(path)
@@ -3694,7 +3789,7 @@ class OverlayPngFitDialog(QDialog):
         self._working_canvases[self.tex_idx] = self._current_composed.copy()
         self._raw_stamp_im = None
         self._prepared_stamp_im = None
-        self.lblImgInfo.setText("Картинка закреплена на слое! Выберите или перетащите следующую.")
+        self.lblImgInfo.setText("Картинка закреплена на слое. Выберите или перетащите следующую.")
         self._recompose()
         self._emit_live_3d()
 

@@ -179,7 +179,7 @@ def import_any_format_to_mdl(
     if det.kind == "qc":
         res = compile_qc(src, cwd=src.parent)
         if not res["ok"] or not res["mdl_path"]:
-            raise RuntimeError(f"Ошибка компиляции QC:\n{res['hint']}\n{res['log'][-1500:]}")
+            raise RuntimeError(f"Ошибка компиляции QC:\n{res['hint']}")
         dst = Path(out_mdl_path).resolve() if out_mdl_path else Path(res["mdl_path"])
         if dst != Path(res["mdl_path"]):
             shutil.copy2(res["mdl_path"], dst)
@@ -213,7 +213,7 @@ def import_any_format_to_mdl(
             f'$body "studio" "reference"\n$sequence "idle" "idle" fps 30 loop\n').replace("\r\n", "\n").encode("latin-1", errors="replace"))
         res = compile_qc(qc_path, cwd=work)
         if not res["ok"] or not res["mdl_path"]:
-            raise RuntimeError(f"Ошибка компиляции SMD:\n{res['hint']}\n{res['log'][-1500:]}")
+            raise RuntimeError(f"Ошибка компиляции SMD:\n{res['hint']}")
         dst = Path(out_mdl_path).resolve() if out_mdl_path else Path(res["mdl_path"])
         if dst != Path(res["mdl_path"]):
             shutil.copy2(res["mdl_path"], dst)
@@ -318,7 +318,7 @@ def import_any_format_to_mdl(
         f'$sequence "idle" "idle" fps 30 loop\n').replace("\r\n", "\n").encode("latin-1", errors="replace"))
     res = compile_qc(qc_path, cwd=work)
     if not res["ok"] or not res["mdl_path"]:
-        raise RuntimeError(f"Ошибка конвертации '{src.name}' в GoldSrc MDL:\n{res['hint']}\n{res['log'][-1500:]}")
+        raise RuntimeError(f"Ошибка конвертации '{src.name}' в GoldSrc MDL:\n{res['hint']}")
 
     dst = Path(out_mdl_path).resolve() if out_mdl_path else Path(res["mdl_path"])
     if dst != Path(res["mdl_path"]):

@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import os
 import base64
 import math
 import shutil
@@ -87,6 +88,19 @@ from sparta_studio.core.v37_mdl_geometry_doctor import (
     refit_mdl_hitboxes_to_mesh_binary,
 )
 from sparta_studio.core.v30_bsp_studio import build_tempdecal_wad
+from sparta_studio.core.v37_weaponlist_hud_designer import (
+    CS16_WEAPONLIST_DB,
+    HUD_LAYOUT_PRESETS,
+    HudMessageLayer,
+    build_default_weaponlist_slots,
+    detect_hud_issues,
+    generate_hud_amxx_code,
+    generate_hud_cfg_lines,
+    generate_weaponlist_amxx_code,
+)
+
+AMXXPC_EXE = ROOT.parent / "test" / "kompilator" / "amxxpc.exe"
+AMXX_INC = ROOT.parent / "test" / "kompilator" / "include"
 from sparta_studio.core.validator import validate_file_path
 from tests.test_v360_mcp_hl1 import McpStdioClient
 
@@ -100,10 +114,8 @@ DAENERYS_MDL = CS16_ROOT / "models" / "player" / "sparta_daenerys_3" / "sparta_d
 STOCK_HUD_SPR = CS16_ROOT / "sprites" / "640hud1.spr"
 STOCK_WEAPON_TXT = CS16_ROOT / "sprites" / "weapon_ak47.txt"
 
-XMAS_AD_MAP_DIR = Path(
-    r"C:\Users\Lenovo\.gemini\antigravity\brain\fbbbaad2-847e-445f-9ac0-e1b4368fa9c4"
-    r"\scratch\de_dust2_2k26_xmas\de_dust2_2k26_xmas\cstrike\maps"
-)
+# A map with foreign ads; without it the tests use de_dust2
+XMAS_AD_MAP_DIR = Path(os.environ.get("SPARTA_TEST_AD_MAPS", ROOT / "tests" / "maps"))
 XMAS_AD_BSP = XMAS_AD_MAP_DIR / "de_dust2_2k26_xmas.bsp"
 
 SHOTS_DIR = ROOT / "docs" / "screenshots_v370"
@@ -448,8 +460,55 @@ def test_09_extra_5_power_tools(cli: McpStdioClient, tmp: Path) -> tuple[dict, P
     return hb_res, sunk_mdl
 
 
-def test_10_live_qt_gui_and_screenshots(batch_dir: Path, skin_res: dict, hb_res: dict, sunk_mdl: Path) -> None:
-    print("[10/10] Live Qt GUI Instantiation & 13 Visual Showcase Screenshots (docs/screenshots_v370/)...")
+def test_10_weaponlist_and_hud_designer(cli: McpStdioClient, tmp: Path) -> None:
+    print("[10/11] Visual WeaponList & HUD/DHUD Designers + Real amxxpc.exe Compile + MCP #24/#25...")
+    _assert(len(CS16_WEAPONLIST_DB) == 29, f"Expected 29 CS 1.6 weapons, got {len(CS16_WEAPONLIST_DB)}")
+
+    # 1) WeaponList generation + real amxxpc compile (0 errors, 0 warnings!)
+    slots_awp = build_default_weaponlist_slots("weapon_awp", "640hud_awp_sparta")
+    _assert(any(s["name"] == "zoom" for s in slots_awp), "AWP weaponlist missing zoom slot")
+    wl_sma = generate_weaponlist_amxx_code("weapon_awp_sparta", "weapon_awp", slots_awp, full_plugin=True)
+    _assert("g_msgWeaponList" in wl_sma and 'precache_generic("sprites/weapon_awp_sparta.txt")' in wl_sma, "Bad WeaponList AMXX code")
+
+    # 2) HUD / DHUD overlap detection + 128-byte DHUD check + real amxxpc compile!
+    pack_layers = HUD_LAYOUT_PRESETS["public_pack"]["layers"]
+    _assert(len(detect_hud_issues(pack_layers, aspect="4:3")) == 0, f"Public pack preset should have 0 overlaps: {detect_hud_issues(pack_layers)}")
+
+    radar_hit = [HudMessageLayer(name="BadRadar", kind="dhud", text="А" * 80, x=0.02, y=0.04)]
+    iss = detect_hud_issues(radar_hit, aspect="4:3")
+    _assert(any("128 байт" in x["message"] for x in iss), f"DHUD >128B not caught: {iss}")
+    _assert(any("Радар" in x["message"] for x in iss), f"Radar overlap not caught: {iss}")
+
+    hud_sma = generate_hud_amxx_code(pack_layers, use_sync_hud=True, full_plugin=True)
+    hud_cfg = generate_hud_cfg_lines(pack_layers)
+    _assert("ShowSyncHudMsg" in hud_sma and "set_dhudmessage" in hud_sma and "aes_hud_info_pos" in hud_cfg, "Bad HUD code/cfg")
+
+    compiled_cnt = 0
+    if AMXXPC_EXE.is_file():
+        import subprocess
+        for fname, src in (("sparta_wl_test.sma", wl_sma), ("sparta_hud_test.sma", hud_sma)):
+            sma_p = tmp / fname
+            amxx_p = tmp / fname.replace(".sma", ".amxx")
+            sma_p.write_text(src, encoding="utf-8")
+            p = subprocess.run(
+                [str(AMXXPC_EXE), str(sma_p), f"-i{AMXX_INC}", f"-o{amxx_p}"],
+                cwd=str(AMXXPC_EXE.parent),
+                capture_output=True, text=True, timeout=30,
+            )
+            _assert(p.returncode == 0 and amxx_p.is_file(), f"amxxpc failed on {fname}:\n{p.stdout}\n{p.stderr}")
+            _assert("warning" not in (p.stdout + p.stderr).lower(), f"amxxpc warnings in {fname}:\n{p.stdout}")
+            compiled_cnt += 1
+
+    # 3) MCP tools #24 & #25
+    m_wl, _ = cli.call_tool("weaponlist_generate", {"base_weapon": "weapon_ak47", "custom_name": "weapon_ak47_vip", "out_dir": str(tmp / "mcp_wl")})
+    _assert(Path(m_wl["files"]["txt_path"]).is_file() and Path(m_wl["files"]["sma_path"]).is_file(), "MCP weaponlist_generate failed")
+    m_hud, _ = cli.call_tool("hud_message_generate", {"kind": "dhud", "text": "SPARTA PRO", "r": 240, "g": 186, "b": 73, "x": -1.0, "y": 0.14})
+    _assert("set_dhudmessage(240, 186, 73, -1.0, 0.14" in m_hud["amxx_code"] and len(m_hud["issues"]) == 0, f"MCP hud_message_generate failed: {m_hud}")
+    print(f"      PASS: 29 weapons DB, overlap & 128B DHUD guards, amxxpc compiled {compiled_cnt}/2 plugins (0 errors / 0 warnings), MCP #24/#25 OK.")
+
+
+def test_11_live_qt_gui_and_screenshots(batch_dir: Path, skin_res: dict, hb_res: dict, sunk_mdl: Path) -> None:
+    print("[11/11] Live Qt GUI Instantiation & 15 Visual Showcase Screenshots (docs/screenshots_v370/)...")
     SHOTS_DIR.mkdir(parents=True, exist_ok=True)
 
     from sparta_studio.qt_compat import QtWidgets
@@ -462,6 +521,10 @@ def test_10_live_qt_gui_and_screenshots(batch_dir: Path, skin_res: dict, hb_res:
         MotdBuilderDialog,
         ServerFpsProfilerDialog,
         SkinReadabilityDialog,
+    )
+    from sparta_studio.ui.v37_hud_weaponlist_dialogs import (
+        HudMessageDesignerDialog,
+        WeaponListEditorDialog,
     )
 
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(sys.argv)
@@ -568,16 +631,30 @@ def test_10_live_qt_gui_and_screenshots(batch_dir: Path, skin_res: dict, hb_res:
     _assert(d_sky.grab().save(str(SHOTS_DIR / "v37_13_skybox_apply_bsp.png"), "PNG"), "Failed v37_13")
     d_sky.close()
 
+    # 14: WeaponListEditorDialog (interactive sprite crop + CS 1.6 slot sim + AMXX 1.10 code)
+    d_wl = WeaponListEditorDialog(current_mdl=ak_obj, parent=win)
+    d_wl.show()
+    _pump(260)
+    _assert(d_wl.grab().save(str(SHOTS_DIR / "v37_14_weaponlist_editor.png"), "PNG"), "Failed v37_14")
+    d_wl.close()
+
+    # 15: HudMessageDesignerDialog (interactive CS 1.6 screen + multi-layer HUD/DHUD + RGB + AMXX code)
+    d_hd = HudMessageDesignerDialog(parent=win)
+    d_hd.show()
+    _pump(260)
+    _assert(d_hd.grab().save(str(SHOTS_DIR / "v37_15_hud_dhud_designer.png"), "PNG"), "Failed v37_15")
+    d_hd.close()
+
     win.close()
     _pump(120)
     shots = sorted(SHOTS_DIR.glob("v37_*.png"))
-    _assert(len(shots) == 13, f"Expected 13 screenshots, got {len(shots)}")
-    print(f"      PASS: All 13 live Qt GUI screenshots saved to {SHOTS_DIR}")
+    _assert(len(shots) == 15, f"Expected 15 screenshots, got {len(shots)}")
+    print(f"      PASS: All 15 live Qt GUI screenshots saved to {SHOTS_DIR}")
 
 
 def main() -> int:
-    print(f"=== SPARTA 3D Model Studio PRO v{APP_VERSION} — E2E 13 Flagship Features + 23 MCP Tools + GUI Suite ===")
-    _assert(APP_VERSION == "3.7.0", f"Expected APP_VERSION 3.7.0, got {APP_VERSION}")
+    print(f"=== SPARTA 3D Model Studio PRO v{APP_VERSION} — E2E 15 Flagship Features + 25 MCP Tools + GUI Suite ===")
+    _assert(APP_VERSION == "3.8.0", f"Expected APP_VERSION 3.8.0, got {APP_VERSION}")
 
     tmp = Path(tempfile.mkdtemp(prefix="sparta_v370_e2e_"))
     cli = McpStdioClient(framing="jsonl")
@@ -586,7 +663,7 @@ def main() -> int:
         cli.notify("notifications/initialized")
         r_list = cli.request("tools/list")
         tools = r_list["result"]["tools"]
-        _assert(len(tools) == 23, f"Expected 23 MCP tools in v3.7.0, got {len(tools)}")
+        _assert(len(tools) == 25, f"Expected 25 MCP tools, got {len(tools)}")
         print(f"      [MCP] Verified all {len(tools)} tools registered over live stdio JSON-RPC.")
 
         batch_dir = test_01_batch_map_ad_cleaner(cli, tmp)
@@ -598,13 +675,14 @@ def main() -> int:
         test_07_hud_icons_and_killfeed(tmp)
         test_08_motd_builder()
         hb_res, sunk_mdl = test_09_extra_5_power_tools(cli, tmp)
+        test_10_weaponlist_and_hud_designer(cli, tmp)
         err = cli.close()
         if err.strip():
             print(f"      [INFO] MCP stderr: {err.strip()[:240]}")
-        test_10_live_qt_gui_and_screenshots(batch_dir, skin_res, hb_res, sunk_mdl)
+        test_11_live_qt_gui_and_screenshots(batch_dir, skin_res, hb_res, sunk_mdl)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    print("\nALL 10/10 v3.7.0 FLAGSHIP E2E + MCP (23 TOOLS) + LIVE QT GUI (13 SHOTS) TESTS PASSED!")
+    print("\nALL 11/11 v3.7.0 FLAGSHIP E2E + MCP (25 TOOLS) + AMXXPC + LIVE QT GUI (15 SHOTS) TESTS PASSED!")
     return 0
 
 

@@ -345,7 +345,7 @@ def generate_inspect_animation_for_mdl(
     )
     comp = compile_qc(qc_p, cwd=dec["out_dir"], extra_tex_flags=t_flags, fallback_base_mdl=src)
     if not comp["ok"] or not comp["mdl_path"]:
-        raise RuntimeError(f"Ошибка компиляции анимации осмотра:\n{comp['hint']}\n{comp['log'][-1200:]}")
+        raise RuntimeError(f"Ошибка компиляции анимации осмотра:\n{comp['hint']}")
 
     shutil.copy2(comp["mdl_path"], out_t)
     out_mdl = parse_mdl(out_t, decode_animations=True)
@@ -392,6 +392,34 @@ def transfer_sequence_between_mdls(
     work.mkdir(parents=True, exist_ok=True)
     out_t = Path(out_mdl_path).resolve()
     out_t.parent.mkdir(parents=True, exist_ok=True)
+
+    # studiomdl.exe overflows on player models and would silently drop the new sequence, so splice it in directly
+    donor = parse_mdl(don_p, decode_animations=False)
+    if not (0 <= donor_seq_index < len(donor.sequences)):
+        raise IndexError(f"Индекс секвенции донора {donor_seq_index} вне диапазона (0..{len(donor.sequences) - 1}).")
+    d_seq = donor.sequences[donor_seq_index]
+    if d_seq.seqgroup == 0 and len(parse_mdl(tgt_p, decode_animations=False).sequences) >= 64:
+        from sparta_studio.core.mdl_binary_edit import edit_sequence_binary
+        from sparta_studio.core.v35_anim_donor_tweaker import transplant_sequences_from_donor_mdl
+
+        final_name = re.sub(r"[^A-Za-z0-9_\-]", "_", (new_seq_name or d_seq.label).strip()) or "transferred_seq"
+        if final_name != d_seq.label:
+            don_p = Path(edit_sequence_binary(don_p, work / f"donor_{don_p.name}", donor_seq_index, action="rename", new_name=final_name)["mdl_path"])
+        res = transplant_sequences_from_donor_mdl(
+            tgt_p, don_p, [donor_seq_index], out_t, replace_matching_names=replace_existing, create_backup=False
+        )
+        out_mdl = parse_mdl(out_t, decode_animations=True)
+        same = [q.index for q in out_mdl.sequences if q.label.lower() == final_name.lower()]
+        return {
+            "mdl_path": str(out_t),
+            "seq_name": final_name,
+            "seq_index": (same[0] if replace_existing else same[-1]) if same else len(out_mdl.sequences) - 1,
+            "matched_bones": res["matched_bones"],
+            "total_target_bones": res["total_target_bones"],
+            "frames": d_seq.numframes,
+            "events_copied": len(d_seq.events),
+            "validation": validate_mdl(out_mdl),
+        }
 
     dec_t = decompile_mdl(tgt_p, work / "tgt_dec")
     dec_d = decompile_mdl(don_p, work / "don_dec")
@@ -478,7 +506,7 @@ def transfer_sequence_between_mdls(
     )
     comp = compile_qc(tgt_qc_p, cwd=dec_t["out_dir"], extra_tex_flags=t_flags, fallback_base_mdl=tgt_p)
     if not comp["ok"] or not comp["mdl_path"]:
-        raise RuntimeError(f"Ошибка пересборки после переноса анимации:\n{comp['hint']}\n{comp['log'][-1200:]}")
+        raise RuntimeError(f"Ошибка пересборки после переноса анимации:\n{comp['hint']}")
 
     shutil.copy2(comp["mdl_path"], out_t)
     out_mdl = parse_mdl(out_t, decode_animations=True)
@@ -503,62 +531,12 @@ def manage_mdl_sequence_action(
     out_mdl_path: str | Path,
     new_name: str = "",
 ) -> dict[str, Any]:
-    """Reverse, rename, or delete a sequence cleanly via QC recompile."""
-    src = Path(mdl_path).resolve()
-    work = Path(work_dir).resolve()
-    work.mkdir(parents=True, exist_ok=True)
+    """Reverse, rename, or delete a sequence directly in the binary (player models included)."""
+    from sparta_studio.core.mdl_binary_edit import edit_sequence_binary, ensure_self_contained
+
     out_t = Path(out_mdl_path).resolve()
-    out_t.parent.mkdir(parents=True, exist_ok=True)
-
-    dec = decompile_mdl(src, work / "seq_mgr")
-    qc_p: Path = dec["qc_path"]
-    raw_qc = qc_p.read_text(encoding="latin-1", errors="replace")
-    t_flags = extract_texrendermode_flags(raw_qc)
-    blocks = _extract_sequence_blocks_from_qc(raw_qc)
-    if not (0 <= seq_index < len(blocks)):
-        raise IndexError(f"Секвенция #{seq_index} не найдена.")
-
-    blk = blocks[seq_index]
-    qc_lines = raw_qc.splitlines()
-
-    if action == "delete":
-        if len(blocks) <= 1:
-            raise ValueError("Нельзя удалить единственную анимацию модели.")
-        del qc_lines[blk["start_line"] : blk["end_line"]]
-    elif action == "rename":
-        clean_n = re.sub(r"[^A-Za-z0-9_\-]", "_", new_name.strip())
-        if not clean_n:
-            raise ValueError("Укажите корректное латинское имя секвенции.")
-        first_ln = qc_lines[blk["start_line"]]
-        qc_lines[blk["start_line"]] = re.sub(
-            r'^(\s*\$sequence\s+)(?:"[^"]+"|\S+)',
-            rf'\1"{clean_n}"',
-            first_ln,
-            count=1,
-            flags=re.IGNORECASE,
-        )
-    elif action == "reverse":
-        sp = _resolve_anim_smd_path(dec["out_dir"], blk["smd_ref"])
-        if sp is None:
-            raise FileNotFoundError(f"SMD-файл '{blk['smd_ref']}' не найден.")
-        smd = parse_smd(sp)
-        frames = _parse_smd_frames(smd.skeleton_lines)
-        if len(frames) >= 2:
-            frames.reverse()
-            write_smd(sp, SmdData(smd.nodes, _serialize_smd_frames(frames), []))
-    else:
-        raise ValueError(f"Неизвестное действие: {action}")
-
-    qc_p.write_bytes(
-        sanitize_qc_for_goldsrc("\n".join(qc_lines) + "\n", modelname=out_t.name)
-        .replace("\r\n", "\n")
-        .encode("latin-1", errors="replace")
-    )
-    comp = compile_qc(qc_p, cwd=dec["out_dir"], extra_tex_flags=t_flags, fallback_base_mdl=src)
-    if not comp["ok"] or not comp["mdl_path"]:
-        raise RuntimeError(f"Ошибка пересборки секвенций:\n{comp['hint']}\n{comp['log'][-1000:]}")
-
-    shutil.copy2(comp["mdl_path"], out_t)
+    src = ensure_self_contained(mdl_path, work_dir) if action == "reverse" else Path(mdl_path).resolve()
+    edit_sequence_binary(src, out_t, seq_index, action=action, new_name=new_name)
     out_mdl = parse_mdl(out_t, decode_animations=True)
     return {
         "mdl_path": str(out_t),
@@ -1024,7 +1002,7 @@ def build_multiskin_pack_in_mdl(
     )
     comp = compile_qc(qc_p, cwd=dec["out_dir"], extra_tex_flags=t_flags, fallback_base_mdl=src)
     if not comp["ok"] or not comp["mdl_path"]:
-        raise RuntimeError(f"Ошибка компиляции мульти-скина ($texturegroup):\n{comp['hint']}\n{comp['log'][-1200:]}")
+        raise RuntimeError(f"Ошибка компиляции мульти-скина ($texturegroup):\n{comp['hint']}")
 
     shutil.copy2(comp["mdl_path"], out_t)
     out_mdl = parse_mdl(out_t, decode_animations=True)

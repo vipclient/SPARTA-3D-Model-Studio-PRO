@@ -216,6 +216,7 @@ def capture_turntable_gif(
     fps: float = 15.0,
     bg_mode: str = "sparta_gradient",
     watermark_text: str = "CS-SPARTA.COM",
+    progress=None,
 ) -> Path:
     """Capture a smooth 360-degree spinning GIF preview directly from the OpenGL viewport (Section 21)."""
     dst = Path(out_gif_path).resolve()
@@ -226,6 +227,8 @@ def capture_turntable_gif(
     frames = []
     try:
         for i in range(max(6, num_frames)):
+            if progress is not None:
+                progress(i, max(6, num_frames))
             viewport.cam_yaw = orig_yaw + (2.0 * math.pi * i) / float(num_frames)
             raw = viewport.capture_rgba_pil(transparent_bg=(bg_mode != "solid"), hide_grid=True)
             comp = compose_studio_render(raw, out_size=out_size, bg_mode=bg_mode if bg_mode != "transparent" else "sparta_gradient", watermark_text=watermark_text)

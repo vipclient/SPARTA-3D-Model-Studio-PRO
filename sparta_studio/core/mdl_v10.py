@@ -6,6 +6,7 @@ import io
 import math
 import struct
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -184,6 +185,21 @@ class MdlSequence:
     # Decoded per-frame bone local transforms: (F, numbones, 6) float32
     frames: np.ndarray | None = None
     file_offset: int = 0
+
+
+def _lazy_frames_get(self: MdlSequence) -> np.ndarray | None:
+    value = self.__dict__.get("_frames")
+    if callable(value):
+        value = self.__dict__["_frames"] = value()
+    return value
+
+
+def _lazy_frames_set(self: MdlSequence, value: Any) -> None:
+    self.__dict__["_frames"] = value
+
+
+# A player model has 111 sequences and a session shows one or two of them: decode on first access
+MdlSequence.frames = property(_lazy_frames_get, _lazy_frames_set)  # type: ignore[assignment]
 
 
 @dataclass
@@ -689,7 +705,7 @@ def parse_mdl(path: str | Path, decode_animations: bool = True) -> MdlModel:
         if decode_animations:
             blob = seqgroup_blobs[s_seqgroup] if 0 <= s_seqgroup < len(seqgroup_blobs) else (data if s_seqgroup == 0 else None)
             if blob is not None:
-                frames_arr = _decode_sequence_frames(blob, s_animindex, max(1, s_numframes), bones)
+                frames_arr = partial(_decode_sequence_frames, blob, s_animindex, max(1, s_numframes), bones)
             elif bones:
                 frames_arr = np.array([b.value for b in bones], dtype=np.float32)[None, :, :]
 

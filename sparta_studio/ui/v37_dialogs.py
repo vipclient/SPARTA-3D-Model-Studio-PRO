@@ -13,7 +13,9 @@ from typing import Any
 
 from PIL import Image
 
-from sparta_studio.app_info import APP_VERSION, discover_tools
+from sparta_studio.theme import set_qss
+from sparta_studio.ui.kit import StudioDialog
+from sparta_studio.app_info import friendly_error, APP_VERSION, discover_tools
 from sparta_studio.core.mdl_v10 import MdlModel
 from sparta_studio.core.spr_v2 import parse_spr
 from sparta_studio.core.v30_bsp_studio import BspMapData, parse_bsp_v30
@@ -104,7 +106,7 @@ QWidget = QtWidgets.QWidget
 # 1. MapToolsProDialog — Features #1, #2, #3, #4
 # ===========================================================================
 
-class MapToolsProDialog(QDialog):
+class MapToolsProDialog(StudioDialog):
     """4-in-1 Map Power Suite: Batch Ad Cleaner, Entity X-Ray Editor, 2D Radar Overview, Spawns & CSDM."""
 
     def __init__(self, initial_bsp: str | None = None, initial_maps_dir: str | None = None, initial_tab: int = 0, parent=None) -> None:
@@ -187,17 +189,14 @@ class MapToolsProDialog(QDialog):
                 f"Карта: {self.bsp.path.name} · Entities: {len(self._entities)} · Спавнов: {len(self._spawns)}"
             )
         except Exception as exc:
-            QMessageBox.warning(self, "Ошибка открытия BSP", str(exc))
+            QMessageBox.warning(self, "Ошибка открытия BSP", friendly_error(exc))
 
     # --- Tab 0: Feature #1 Batch Map Ad Cleaner ---
     def _build_tab_batch(self) -> QWidget:
         w = QWidget()
         lay = QVBoxLayout(w)
         lay.setSpacing(8)
-        lay.addWidget(_step_banner(
-            "<b>🧹 Пакетная очистка и ребрендинг ВСЕЙ папки карт (maps/*.bsp) в 1 клик</b><br>"
-            "Сканирует сразу десятки карт, отмечает карты с чужими баннерами / .txt-рекламой и заменяет их на единый бренд вашего сервера + собирает FastDL .bz2!"
-        ))
+        lay.addWidget(_step_banner("Проверяет всю папку карт, отмечает карты с чужой рекламой, заменяет её на ваш бренд и собирает .bz2 для FastDL."))
 
         r1 = QHBoxLayout()
         self.edBatchDir = QLineEdit()
@@ -214,6 +213,7 @@ class MapToolsProDialog(QDialog):
 
         cols = QHBoxLayout()
         self.tblBatch = QTableWidget(0, 6)
+        self.tblBatch.setProperty("emptyText", "Выберите папку cstrike/maps/ и нажмите «Просканировать все карты»")
         self.tblBatch.setHorizontalHeaderLabels(["✓", "Карта", "Вес", "Рекл.", "Щиты/.txt", "Найденные баннеры"])
         self.tblBatch.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         self.tblBatch.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
@@ -228,8 +228,8 @@ class MapToolsProDialog(QDialog):
         gb.setMaximumWidth(410)
         f = QFormLayout(gb)
         self.cbBatchMode = QComboBox()
-        self.cbBatchMode.addItem("🎨 Заменить чужую рекламу на СВОЙ бренд", "replace_own")
-        self.cbBatchMode.addItem("🧹 Стереть рекламу (залить фоном карты)", "clean_neutral")
+        self.cbBatchMode.addItem("Заменить на свой бренд", "replace_own")
+        self.cbBatchMode.addItem("Стереть рекламу", "clean_neutral")
         f.addRow("Режим:", self.cbBatchMode)
 
         self.edBatchTitle = QLineEdit("SPARTA PUBLIC 18+")
@@ -306,7 +306,7 @@ class MapToolsProDialog(QDialog):
 
         def _done(res: dict[str, Any]) -> None:
             QMessageBox.information(
-                self, "Пакетная очистка завершена!",
+                self, "Пакетная очистка завершена",
                 f"Обработано карт: {res['processed_count']} (ошибок: {res['errors_count']})\n"
                 f"Заменено рекламных текстур: {res['total_textures_replaced']}\n"
                 f"Удалено строк в .txt: {res['total_txt_lines_removed']}\n"
@@ -332,10 +332,7 @@ class MapToolsProDialog(QDialog):
         w = QWidget()
         lay = QVBoxLayout(w)
         lay.setSpacing(7)
-        lay.addWidget(_step_banner(
-            "<b>🔬 Визуальный редактор Entities карты .bsp («Рентген карты» без Hammer и ripent)</b><br>"
-            "Выключайте навязчивую музыку (<code>ambient_generic</code>), удаляйте тормозящие спрайты/лучи, правьте <code>func_buyzone</code>, <code>game_player_equip</code> и любые поля — без перекомпиляции карты!"
-        ))
+        lay.addWidget(_step_banner("Правит объекты карты без перекомпиляции: можно выключить музыку, удалить лишние спрайты и лучи, изменить зоны закупки и любые поля."))
 
         flt = QHBoxLayout()
         self.cbEntCat = QComboBox()
@@ -354,11 +351,13 @@ class MapToolsProDialog(QDialog):
 
         cols = QHBoxLayout()
         self.listEnts = QListWidget()
+        self.listEnts.setProperty("emptyText", "Откройте карту .bsp")
         self.listEnts.currentItemChanged.connect(self._on_ent_selected)
         cols.addWidget(self.listEnts, 2)
 
         right = QVBoxLayout()
         self.tblEntKv = QTableWidget(0, 2)
+        self.tblEntKv.setProperty("emptyText", "Выберите объект слева")
         self.tblEntKv.setHorizontalHeaderLabels(["Ключ (Key)", "Значение (Value)"])
         self.tblEntKv.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         self.tblEntKv.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
@@ -459,7 +458,7 @@ class MapToolsProDialog(QDialog):
             return
         idx = int(cur.data(Qt.ItemDataRole.UserRole))
         if idx == 0:
-            QMessageBox.warning(self, "Защита worldspawn", "Сущность #0 (worldspawn) удалять нельзя!")
+            QMessageBox.warning(self, "Защита worldspawn", "Сущность #0 (worldspawn) удалять нельзя.")
             return
         self._entities.pop(idx)
         self._refresh_entities_list()
@@ -480,7 +479,7 @@ class MapToolsProDialog(QDialog):
             return
         res = patch_bsp_entities_binary(self.bsp.path, out_p, [e["pairs"] for e in self._entities])
         QMessageBox.information(
-            self, "Entities сохранены!",
+            self, "Entities сохранены",
             f"Карта: {res['bsp_path']}\nEntities: {res['old_entities_count']} → {res['new_entities_count']}",
         )
 
@@ -489,10 +488,7 @@ class MapToolsProDialog(QDialog):
         w = QWidget()
         lay = QVBoxLayout(w)
         lay.setSpacing(8)
-        lay.addWidget(_step_banner(
-            "<b>🗺️ Автогенератор 2D-радара (overviews/&lt;map&gt;.bmp + .txt) за 1 секунду</b><br>"
-            "Строит точный вид сверху прямо из 3D-геометрии .bsp, автоматически вычисляет <code>ZOOM / ORIGIN / ROTATED / HEIGHT</code> и сохраняет 8-битный BMP с прозрачным зелёным фоном #00FF00!"
-        ))
+        lay.addWidget(_step_banner("Строит вид сверху по геометрии карты и сохраняет overviews/&lt;map&gt;.bmp и .txt с рассчитанными координатами."))
 
         ctrl = QHBoxLayout()
         ctrl.addWidget(QLabel("Срез крыш (%):"))
@@ -520,7 +516,7 @@ class MapToolsProDialog(QDialog):
         self.lblOvPreview = QLabel("Откройте карту .bsp и нажмите «Сгенерировать 2D-радар».")
         self.lblOvPreview.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lblOvPreview.setMinimumSize(580, 420)
-        self.lblOvPreview.setStyleSheet("background: #10151E; border: 1px solid #2D394D; border-radius: 6px;")
+        set_qss(self.lblOvPreview, "background: #10151E; border: 1px solid #2D394D; border-radius: 6px;")
         cols.addWidget(self.lblOvPreview, 3)
 
         self.txtOvCalib = QPlainTextEdit()
@@ -528,7 +524,7 @@ class MapToolsProDialog(QDialog):
         self.txtOvCalib.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
         self.txtOvCalib.setMinimumWidth(330)
         self.txtOvCalib.setPlaceholderText("Здесь появится точный конфиг overviews/<map>.txt...")
-        self.txtOvCalib.setStyleSheet("font-family: Consolas, monospace; font-size: 12px;")
+        set_qss(self.txtOvCalib, "font-family: Consolas, monospace; font-size: 12px;")
         cols.addWidget(self.txtOvCalib, 2)
         lay.addLayout(cols, 1)
         return w
@@ -562,7 +558,7 @@ class MapToolsProDialog(QDialog):
         )
         self._overview_res = res
         QMessageBox.information(
-            self, "2D-радар сохранён!",
+            self, "2D-радар сохранён",
             f"BMP (8-bit GoldSrc): {res['bmp_path']}\nTXT калибровка: {res['txt_path']}\nZOOM={res['zoom']} · ORIGIN={res['origin']}",
         )
 
@@ -571,13 +567,11 @@ class MapToolsProDialog(QDialog):
         w = QWidget()
         lay = QVBoxLayout(w)
         lay.setSpacing(8)
-        lay.addWidget(_step_banner(
-            "<b>🎯 Редактор спавнов карты с проверкой коллизий (32×32×72) и экспортом в CSDM (*.spawns.cfg)</b><br>"
-            "Мгновенно проверяет каждый спавн T и CT на застревание в стенах/полу по реальному BSP-дереву коллизий и сохраняет в .bsp или конфиг DeathMatch!"
-        ))
+        lay.addWidget(_step_banner("Проверяет, не застревают ли спавны T и CT в стенах и полу. Результат сохраняется в .bsp или в конфиг CSDM."))
 
         cols = QHBoxLayout()
         self.tblSpawns = QTableWidget(0, 6)
+        self.tblSpawns.setProperty("emptyText", "Откройте карту, чтобы увидеть спавны")
         self.tblSpawns.setHorizontalHeaderLabels(["#", "Команда", "X", "Y", "Z", "Коллизия (32×32×72)"])
         for c_idx in range(5):
             self.tblSpawns.horizontalHeader().setSectionResizeMode(c_idx, QHeaderView.ResizeMode.ResizeToContents)
@@ -612,10 +606,9 @@ class MapToolsProDialog(QDialog):
         f.addRow(r_btn)
 
         b_save_bsp = QPushButton("💾 Сохранить спавны в .bsp...")
-        b_save_bsp.setProperty("accent", "sparta")
+        b_save_bsp.setProperty("accent", "ok")
         b_save_bsp.clicked.connect(self._save_spawns_bsp)
         b_exp_csdm = QPushButton("📤 Экспорт CSDM (*.spawns.cfg)...")
-        b_exp_csdm.setProperty("accent", "ok")
         b_exp_csdm.clicked.connect(self._export_csdm)
         b_imp_csdm = QPushButton("📥 Импорт CSDM (*.spawns.cfg)...")
         b_imp_csdm.clicked.connect(self._import_csdm)
@@ -695,7 +688,7 @@ class MapToolsProDialog(QDialog):
         if not out_p:
             return
         res = save_spawns_to_bsp_binary(self.bsp.path, out_p, self._spawns)
-        QMessageBox.information(self, "Спавны сохранены!", f"Карта: {res['bsp_path']}\nT: {res['t_count']} · CT: {res['ct_count']}")
+        QMessageBox.information(self, "Спавны сохранены", f"Карта: {res['bsp_path']}\nT: {res['t_count']} · CT: {res['ct_count']}")
 
     def _export_csdm(self) -> None:
         stem = self.bsp.path.stem if self.bsp else "map"
@@ -703,7 +696,7 @@ class MapToolsProDialog(QDialog):
         if not out_p:
             return
         res = export_csdm_spawns_cfg(self._spawns, out_p)
-        QMessageBox.information(self, "CSDM конфиг готов!", f"Сохранено точек: {res['spawns_written']}\nФайл: {res['cfg_path']}")
+        QMessageBox.information(self, "CSDM конфиг готов", f"Сохранено точек: {res['spawns_written']}\nФайл: {res['cfg_path']}")
 
     def _import_csdm(self) -> None:
         f, _ = QFileDialog.getOpenFileName(self, "Импорт CSDM (*.spawns.cfg)", "", "CSDM Config (*.cfg);;Все файлы (*.*)")
@@ -717,11 +710,7 @@ class MapToolsProDialog(QDialog):
         w = QWidget()
         lay = QVBoxLayout(w)
         lay.setSpacing(8)
-        lay.addWidget(_step_banner(
-            "<b>📦 Вшивание внешних .wad внутрь .bsp (Анти-краш «Couldn't open *.wad» без перекомпиляции!)</b><br>"
-            "Вытягивает нужные текстуры из внешних .wad (включая Steam cstrike/ и valve/) и вшивает их прямо в <code>LUMP_TEXTURES</code> карты. "
-            "Игрокам больше не нужно качать 15 МБ .wad ради 3 текстур, а сервер перестанет выкидывать игроков с ошибкой WAD!"
-        ))
+        lay.addWidget(_step_banner("Переносит нужные текстуры из внешних .wad внутрь карты. Игрокам не придётся качать архивы, а ошибка «Couldn't open *.wad» исчезнет."))
 
         r_extra = QHBoxLayout()
         self.edExtraWadDir = QLineEdit()
@@ -737,10 +726,11 @@ class MapToolsProDialog(QDialog):
 
         self.lblWadSummary = QLabel("Откройте карту .bsp сверху, чтобы проверить её внешние .wad-зависимости.")
         self.lblWadSummary.setWordWrap(True)
-        self.lblWadSummary.setStyleSheet("font-size: 13px; font-weight: 700; color: #F0BA49;")
+        set_qss(self.lblWadSummary, "font-size: 13px; font-weight: 700; color: #F0BA49;")
         lay.addWidget(self.lblWadSummary)
 
         self.tblWadExt = QTableWidget(0, 4)
+        self.tblWadExt.setProperty("emptyText", "Откройте карту, чтобы увидеть её внешние текстуры")
         self.tblWadExt.setHorizontalHeaderLabels(["#", "Текстура", "Размер", "Статус / Источник .wad"])
         for c_i in (0, 1, 2):
             self.tblWadExt.horizontalHeader().setSectionResizeMode(c_i, QHeaderView.ResizeMode.ResizeToContents)
@@ -753,11 +743,10 @@ class MapToolsProDialog(QDialog):
         self.chkClearWadKey = QCheckBox("Очистить список wad в worldspawn (сделать .bsp 100% автономной)")
         self.chkClearWadKey.setChecked(True)
         b_emb = QPushButton("📦 Вшить все внешние .wad внутрь .bsp...")
-        b_emb.setProperty("accent", "sparta")
+        b_emb.setProperty("accent", "ok")
         b_emb.setMinimumHeight(36)
         b_emb.clicked.connect(self._run_embed_wads)
         b_exp = QPushButton("📤 Экспортировать текстуры карты в .wad...")
-        b_exp.setProperty("accent", "ok")
         b_exp.setMinimumHeight(36)
         b_exp.clicked.connect(self._run_export_bsp_wad)
         act_r.addWidget(self.chkClearWadKey, 1)
@@ -780,15 +769,15 @@ class MapToolsProDialog(QDialog):
         self._wad_inspect = rep
         if rep["external_count"] == 0:
             self.lblWadSummary.setText(
-                f"✅ Карта {rep['map_name']}.bsp уже автономна: все {rep['embedded_count']} текстур вшиты внутрь (0 внешних .wad)."
+                f"Карта {rep['map_name']}.bsp уже автономна: все {rep['embedded_count']} текстур вшиты внутрь (0 внешних .wad)."
             )
-            self.lblWadSummary.setStyleSheet("font-size: 13px; font-weight: 700; color: #3BD484;")
+            set_qss(self.lblWadSummary, "font-size: 13px; font-weight: 700; color: #3BD484;")
         else:
             self.lblWadSummary.setText(
                 f"Карта {rep['map_name']}.bsp · Вшито: {rep['embedded_count']} · Внешних (в .wad): {rep['external_count']} · "
                 f"Найдено для вшивки: {rep['resolvable_count']} · Не найдено: {rep['missing_count']}  |  WAD: {', '.join(rep['wad_list']) or 'нет'}"
             )
-            self.lblWadSummary.setStyleSheet("font-size: 13px; font-weight: 700; color: #F0BA49;")
+            set_qss(self.lblWadSummary, "font-size: 13px; font-weight: 700; color: #F0BA49;")
 
         rows = [("ok", x) for x in rep["resolvable"]] + [("miss", x) for x in rep["missing"]]
         self.tblWadExt.setRowCount(len(rows))
@@ -816,7 +805,7 @@ class MapToolsProDialog(QDialog):
 
         def _done(res: dict[str, Any]) -> None:
             QMessageBox.information(
-                self, "Текстуры .wad вшиты в .bsp!",
+                self, "Текстуры .wad вшиты в .bsp",
                 f"Карта: {res['bsp_path']}\n"
                 f"Вшито текстур: {res['embedded_now_count']} · Осталось внешних: {res['final_external_count']}\n"
                 f"Размер: {res['before_kb']} → {res['after_kb']} КБ\n"
@@ -840,7 +829,7 @@ class MapToolsProDialog(QDialog):
             return
 
         def _done(res: dict[str, Any]) -> None:
-            QMessageBox.information(self, "WAD3 создан!", f"Экспортировано текстур: {res['textures_exported']} ({res['size_kb']} КБ)\n{res['wad_path']}")
+            QMessageBox.information(self, "WAD3 создан", f"Экспортировано текстур: {res['textures_exported']} ({res['size_kb']} КБ)\n{res['wad_path']}")
 
         _run_async_dlg(self, "Экспорт текстур карты в WAD3...", export_bsp_textures_to_wad, _done, "Ошибка экспорта WAD", self.bsp.path, out_w)
 
@@ -849,10 +838,7 @@ class MapToolsProDialog(QDialog):
         w = QWidget()
         lay = QVBoxLayout(w)
         lay.setSpacing(8)
-        lay.addWidget(_step_banner(
-            "<b>✅ Pre-Flight Аудит карт перед заливкой на сервер + 1-клик .res / mapcycle.txt / maps.ini</b><br>"
-            "Проверяет ВСЕ карты в <code>cstrike/maps/</code> на причины вылетов (отсутствующие .wad, модели, спрайты, 6 граней неба, регистр Linux, спавны &lt;32) и в 1 клик строит чистые конфиги!"
-        ))
+        lay.addWidget(_step_banner("Проверяет карты cstrike/maps/ на причины вылетов: .wad, модели, спрайты, небо, имена для Linux и число спавнов. Затем создаёт .res, mapcycle.txt и maps.ini."))
 
         top = QHBoxLayout()
         self.edPfDir = QLineEdit(discover_tools().get("cs16_maps") or "")
@@ -868,10 +854,11 @@ class MapToolsProDialog(QDialog):
         lay.addLayout(top)
 
         self.lblPfSummary = QLabel("Выберите папку карт сервера и нажмите «Запустить Pre-Flight аудит».")
-        self.lblPfSummary.setStyleSheet("font-size: 13px; font-weight: 700; color: #F0BA49;")
+        set_qss(self.lblPfSummary, "font-size: 13px; font-weight: 700; color: #F0BA49;")
         lay.addWidget(self.lblPfSummary)
 
         self.tblPf = QTableWidget(0, 6)
+        self.tblPf.setProperty("emptyText", "Выберите папку с картами и запустите проверку")
         self.tblPf.setHorizontalHeaderLabels(["Статус", "Карта", "Вес", "Спавны", "Внеш. WAD", "Ошибки / Предупреждения"])
         for c_i in range(5):
             self.tblPf.horizontalHeader().setSectionResizeMode(c_i, QHeaderView.ResizeMode.ResizeToContents)
@@ -905,7 +892,7 @@ class MapToolsProDialog(QDialog):
         self.tblPf.setRowCount(len(rows))
         for r, item in enumerate(rows):
             st = item["status"]
-            st_lbl = "✅ ГОТОВА" if st == "ok" else ("⚠ ПРЕДУПР." if st == "warn" else "❌ КРАШ-РИСК")
+            st_lbl = "✅ Готова" if st == "ok" else ("⚠ Замечания" if st == "warn" else "❌ Риск вылета")
             it_st = QTableWidgetItem(st_lbl)
             it_st.setForeground(QColor("#3BD484" if st == "ok" else ("#F0BA49" if st == "warn" else "#FF6B72")))
             self.tblPf.setItem(r, 0, it_st)
@@ -914,9 +901,9 @@ class MapToolsProDialog(QDialog):
             self.tblPf.setItem(r, 3, QTableWidgetItem(item["spawns"]))
             self.tblPf.setItem(r, 4, QTableWidgetItem(str(item["external_tex"])))
             notes = item["errors"] + item["warnings"]
-            self.tblPf.setItem(r, 5, QTableWidgetItem("; ".join(notes) or "Всё чисто — готова к запуску!"))
+            self.tblPf.setItem(r, 5, QTableWidgetItem("; ".join(notes) or "Всё чисто — готова к запуску."))
         self.lblPfSummary.setText(
-            f"Проверено карт: {rep['total_maps']}  |  ✅ Готовы: {rep['ready_count']}  |  ⚠ Предупреждений: {rep['warn_count']}  |  ❌ Краш-риск: {rep['crash_count']}"
+            f"Проверено карт: {rep['total_maps']}  |  Готовы: {rep['ready_count']}  |  Предупреждений: {rep['warn_count']}  |  Краш-риск: {rep['crash_count']}"
         )
         self.btnPfRes.setEnabled(len(rows) > 0)
         self.btnPfCycle.setEnabled(len(rows) > 0)
@@ -932,7 +919,7 @@ class MapToolsProDialog(QDialog):
             return
         res = generate_clean_res_for_maps(self._preflight_rep["maps"], lowercase_linux=True)
         QMessageBox.information(
-            self, "Файлы .res готовы!",
+            self, "Файлы .res готовы",
             f"Создано/обновлено .res файлов: {res['res_written_count']}\nПропущено (без кастомных ресурсов или с ошибками): {res['skipped_count']}",
         )
 
@@ -944,7 +931,7 @@ class MapToolsProDialog(QDialog):
             return
         res = write_mapcycle_and_maps_ini(self._preflight_rep["maps"], out_d, include_warnings=True)
         QMessageBox.information(
-            self, "Списки карт готовы!",
+            self, "Списки карт готовы",
             f"Включено валидных карт: {res['maps_included']} (отсеяно краш-карт: {res['excluded_crash_maps']})\n\n"
             f"mapcycle.txt: {res['mapcycle_path']}\nmaps.ini: {res['maps_ini_path']}",
         )
@@ -954,7 +941,7 @@ class MapToolsProDialog(QDialog):
 # 2. ServerFpsProfilerDialog — Feature #5
 # ===========================================================================
 
-class ServerFpsProfilerDialog(QDialog):
+class ServerFpsProfilerDialog(StudioDialog):
     """Top-20 Server FPS Killers & FastDL Weight Profiler + 1-Click Auto-Optimizer."""
 
     def __init__(self, initial_dir: str | None = None, parent=None) -> None:
@@ -964,10 +951,7 @@ class ServerFpsProfilerDialog(QDialog):
         self.resize(1060, 690)
 
         lay = QVBoxLayout(self)
-        lay.addWidget(_step_banner(
-            "<b>📊 Профайлер «FPS и вес сборки» (ТОП-20 пожирателей FPS и трафика FastDL)</b><br>"
-            "Показывает, какие именно модели (.mdl), звуки (.wav), карты (.bsp) и спрайты (.spr) просаживают FPS игроков и тормозят скачивание — и оптимизирует весь ТОП в 1 клик!"
-        ))
+        lay.addWidget(_step_banner("Показывает файлы, которые сильнее всего снижают FPS и замедляют скачивание, и уменьшает их."))
 
         top = QHBoxLayout()
         self.edDir = QLineEdit(initial_dir or (discover_tools().get("cs16_dir") or ""))
@@ -982,7 +966,7 @@ class ServerFpsProfilerDialog(QDialog):
         lay.addLayout(top)
 
         self.lblSummary = QLabel("Выберите папку сборки сервера и нажмите «Просканировать сборку».")
-        self.lblSummary.setStyleSheet("font-size: 13px; font-weight: 700; color: #F0BA49; padding: 4px 0;")
+        set_qss(self.lblSummary, "font-size: 13px; font-weight: 700; color: #F0BA49; padding: 4px 0;")
         lay.addWidget(self.lblSummary)
 
         self.tabs = QTabWidget()
@@ -1005,6 +989,7 @@ class ServerFpsProfilerDialog(QDialog):
 
     def _make_table(self) -> QTableWidget:
         t = QTableWidget(0, 5)
+        t.setProperty("emptyText", "Выберите папку сборки и нажмите «Просканировать сборку»")
         t.setHorizontalHeaderLabels(["Тип", "Файл", "Вес", "Удар по FPS", "Проблемы / Рекомендации"])
         t.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         t.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
@@ -1062,9 +1047,9 @@ class ServerFpsProfilerDialog(QDialog):
 
         def _done(res: dict[str, Any]) -> None:
             QMessageBox.information(
-                self, "Оптимизация завершена!",
+                self, "Оптимизация завершена",
                 f"Оптимизировано файлов: {res['optimized_count']} (ошибок: {res['errors_count']})\n"
-                f"Сэкономлено места: {res['saved_kb']:.1f} КБ\nСнято лишних полигонов: {res['saved_tris']} tris",
+                f"Сэкономлено места: {res['saved_kb']:.1f} КБ\nСнято лишних полигонов: {res['saved_tris']}",
             )
             self._run_scan()
 
@@ -1075,7 +1060,7 @@ class ServerFpsProfilerDialog(QDialog):
 # 3. SkinReadabilityDialog — Feature #6
 # ===========================================================================
 
-class SkinReadabilityDialog(QDialog):
+class SkinReadabilityDialog(StudioDialog):
     """Team Skin Readability Master (ESL / Neon Rim / Anti-Invisible) with Dark Tunnel Before/After."""
 
     mdlUpdated = Signal(str)
@@ -1087,10 +1072,7 @@ class SkinReadabilityDialog(QDialog):
         self.resize(980, 650)
 
         lay = QVBoxLayout(self)
-        lay.addWidget(_step_banner(
-            "<b>👕 Мастер читаемости скинов команд (ESL / Neon Rim / Анти-невидимка)</b><br>"
-            "Измеряет видимость скина игрока в тёмном тоннеле (0–100) и добавляет поверх аккуратные <b>Fullbright-акценты команды</b> (T/CT/ESL/VIP) без порчи базовых текстур!"
-        ))
+        lay.addWidget(_step_banner("Измеряет, насколько скин виден в тёмном месте (0–100), и добавляет светящиеся акценты команды. Исходные текстуры не меняются."))
 
         top = QHBoxLayout()
         self.edMdl = QLineEdit(str(self._mdl_path) if self._mdl_path else "")
@@ -1108,11 +1090,11 @@ class SkinReadabilityDialog(QDialog):
         self.lblBefore = QLabel("Оригинал\n(в темноте)")
         self.lblBefore.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lblBefore.setMinimumSize(250, 310)
-        self.lblBefore.setStyleSheet("background: #05070A; border: 1px solid #2D394D; border-radius: 6px;")
+        set_qss(self.lblBefore, "background: #05070A; border: 1px solid #2D394D; border-radius: 6px;")
         self.lblAfter = QLabel("После подсветки\n(Fullbright-слой)")
         self.lblAfter.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lblAfter.setMinimumSize(250, 310)
-        self.lblAfter.setStyleSheet("background: #05070A; border: 1px solid #2D394D; border-radius: 6px;")
+        set_qss(self.lblAfter, "background: #05070A; border: 1px solid #2D394D; border-radius: 6px;")
         pv_lay.addWidget(self.lblBefore, 1)
         pv_lay.addWidget(self.lblAfter, 1)
         cols.addWidget(pv_box, 3)
@@ -1138,7 +1120,7 @@ class SkinReadabilityDialog(QDialog):
 
         self.lblScore = QLabel("Оценка видимости появится после анализа.")
         self.lblScore.setWordWrap(True)
-        self.lblScore.setStyleSheet("color: #39D2F7; font-weight: 700;")
+        set_qss(self.lblScore, "color: #39D2F7; font-weight: 700;")
         f.addRow(self.lblScore)
 
         b_apply = QPushButton("✨ Применить подсветку и сохранить .mdl...")
@@ -1170,7 +1152,7 @@ class SkinReadabilityDialog(QDialog):
         self.lblBefore.setPixmap(_pil_to_pix(res["before_preview"], 270, 320))
         self.lblAfter.setPixmap(_pil_to_pix(res["after_preview"], 270, 320))
         self.lblScore.setText(
-            f"✅ Видимость в темноте: {res['before_visibility']} → {res['after_visibility']} (+{res['visibility_gain']})\n"
+            f"Видимость в темноте: {res['before_visibility']} → {res['after_visibility']} (+{res['visibility_gain']})\n"
             f"{res['after_grade']} · Слоёв: {res['accented_textures']}"
         )
 
@@ -1186,7 +1168,7 @@ class SkinReadabilityDialog(QDialog):
         def _done(res: dict[str, Any]) -> None:
             self._apply_readability_result(res)
             self.mdlUpdated.emit(res["out_mdl_path"])
-            QMessageBox.information(self, "Скин готов!", f"Сохранён: {res['out_mdl_path']}\nВидимость в темноте: {res['before_visibility']} → {res['after_visibility']}")
+            QMessageBox.information(self, "Скин готов", f"Сохранён: {res['out_mdl_path']}\nВидимость в темноте: {res['before_visibility']} → {res['after_visibility']}")
 
         _run_async_dlg(
             self, "Добавление Fullbright-акцентов команды...",
@@ -1203,7 +1185,7 @@ class SkinReadabilityDialog(QDialog):
 # 4. HudIconEditorDialog — Feature #7
 # ===========================================================================
 
-class HudIconEditorDialog(QDialog):
+class HudIconEditorDialog(StudioDialog):
     """Visual HUD Icons & Killfeed Editor (640hud*.spr + weapon_*.txt + 1-click 3D .mdl silhouette)."""
 
     def __init__(self, current_mdl: MdlModel | None = None, parent=None) -> None:
@@ -1216,10 +1198,7 @@ class HudIconEditorDialog(QDialog):
         self.resize(1040, 680)
 
         lay = QVBoxLayout(self)
-        lay.addWidget(_step_banner(
-            "<b>🔫 Визуальный редактор HUD-иконок оружия и Killfeed (640hud*.spr + weapon_*.txt)</b><br>"
-            "Соберите готовый HUD-пак прямо из 3D-модели <code>.mdl</code> (руки <code>v_*</code> вырезаются автоматически!) или из PNG — либо отредактируйте слот в существующем <code>640hud*.spr</code>!"
-        ))
+        lay.addWidget(_step_banner("Соберите HUD-иконки из модели .mdl (руки убираются автоматически) или PNG либо измените слот в готовом 640hud*.spr."))
 
         cols = QHBoxLayout()
         # Left: Sheet Preview + Slot Grid
@@ -1227,10 +1206,11 @@ class HudIconEditorDialog(QDialog):
         self.lblSheet = QLabel("Сгенерируйте иконку из 3D .mdl или загрузите PNG / 640hud*.spr")
         self.lblSheet.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lblSheet.setMinimumSize(480, 260)
-        self.lblSheet.setStyleSheet("background: #080A10; border: 1px solid #2D394D; border-radius: 6px;")
+        set_qss(self.lblSheet, "background: #080A10; border: 1px solid #2D394D; border-radius: 6px;")
         left.addWidget(self.lblSheet, 2)
 
         self.tblSlots = QTableWidget(0, 6)
+        self.tblSlots.setProperty("emptyText", "Слотов пока нет")
         self.tblSlots.setHorizontalHeaderLabels(["Слот", "Res", "Спрайт", "X", "Y", "W × H"])
         for c_idx in (0, 1, 3, 4, 5):
             self.tblSlots.horizontalHeader().setSectionResizeMode(c_idx, QHeaderView.ResizeMode.ResizeToContents)
@@ -1345,7 +1325,7 @@ class HudIconEditorDialog(QDialog):
             return
         tint = self.cbTint.currentData() or (255, 180, 32)
         res = build_custom_hud_pack(self._icon_img, self.edWeaponName.text(), out_d, hud_tint_rgb=tint)
-        QMessageBox.information(self, "HUD-пак создан!", f"Спрайт: {res['spr_path']}\nКонфиг: {res['txt_path']}")
+        QMessageBox.information(self, "HUD-пак создан", f"Спрайт: {res['spr_path']}\nКонфиг: {res['txt_path']}")
 
     def _open_existing_hud(self) -> None:
         spr_f, _ = QFileDialog.getOpenFileName(self, "Выберите 640hud*.spr", "", "GoldSrc Sprite (*.spr)")
@@ -1381,14 +1361,14 @@ class HudIconEditorDialog(QDialog):
         if not out_p:
             return
         res = patch_hud_sprite_slot(self._spr_path, (sl["x"], sl["y"], sl["w"], sl["h"]), self._icon_img, out_p)
-        QMessageBox.information(self, "Слот обновлён!", f"Сохранён: {res['out_spr_path']}")
+        QMessageBox.information(self, "Слот обновлён", f"Сохранён: {res['out_spr_path']}")
 
 
 # ===========================================================================
 # 5. MotdBuilderDialog — Feature #8
 # ===========================================================================
 
-class MotdBuilderDialog(QDialog):
+class MotdBuilderDialog(StudioDialog):
     """Visual CS 1.6 motd.txt Builder with Live Preview, 1536-byte SVC_MOTD Meter, HTML Minifier & Redirect."""
 
     def __init__(self, parent=None) -> None:
@@ -1397,10 +1377,7 @@ class MotdBuilderDialog(QDialog):
         self.resize(1100, 700)
 
         lay = QVBoxLayout(self)
-        lay.addWidget(_step_banner(
-            "<b>📄 Конструктор motd.txt с контролем жёсткого лимита CS 1.6 (1536 байт SVC_MOTD)</b><br>"
-            "Готовые шаблоны под старый встроенный браузер CS 1.6 (без поломанного CSS), живое превью, сжатие HTML в 1 клик и генератор короткого веб-редиректа!"
-        ))
+        lay.addWidget(_step_banner("Шаблоны motd.txt для встроенного браузера CS 1.6 с предпросмотром. Размер окна MOTD ограничен 1536 байтами, для больших страниц есть переадресация."))
 
         bar = QHBoxLayout()
         self.cbTpl = QComboBox()
@@ -1427,7 +1404,7 @@ class MotdBuilderDialog(QDialog):
         self.pbBytes = QProgressBar()
         self.pbBytes.setRange(0, CS16_MOTD_HARD_BYTE_LIMIT)
         self.lblBytes = QLabel("0 / 1536 байт")
-        self.lblBytes.setStyleSheet("font-weight: 700;")
+        set_qss(self.lblBytes, "font-weight: 700;")
         b_min = QPushButton("⚡ Сжать HTML")
         b_min.clicked.connect(self._minify_html)
         b_red = QPushButton("🌐 Веб-редирект (<300 Б)")
@@ -1441,7 +1418,7 @@ class MotdBuilderDialog(QDialog):
 
         cols = QHBoxLayout()
         self.txtHtml = QPlainTextEdit()
-        self.txtHtml.setStyleSheet("font-family: Consolas, monospace; font-size: 12px;")
+        set_qss(self.txtHtml, "font-family: Consolas, monospace; font-size: 12px;")
         self.txtHtml.textChanged.connect(self._on_html_changed)
         cols.addWidget(self.txtHtml, 1)
 
@@ -1449,11 +1426,11 @@ class MotdBuilderDialog(QDialog):
         pv_col.addWidget(QLabel("Живой предпросмотр окна MOTD в CS 1.6:"))
         self.browser = QTextBrowser()
         self.browser.setOpenLinks(False)
-        self.browser.setStyleSheet("background: #0C1018; color: #E8ECF2; border: 1px solid #2D394D; border-radius: 6px;")
+        set_qss(self.browser, "background: #0C1018; color: #E8ECF2; border: 1px solid #2D394D; border-radius: 6px;")
         pv_col.addWidget(self.browser, 1)
         self.lblWarn = QLabel("")
         self.lblWarn.setWordWrap(True)
-        self.lblWarn.setStyleSheet("color: #FF8C42;")
+        set_qss(self.lblWarn, "color: #FF8C42;")
         pv_col.addWidget(self.lblWarn)
         cols.addLayout(pv_col, 1)
         lay.addLayout(cols, 1)
@@ -1467,8 +1444,8 @@ class MotdBuilderDialog(QDialog):
         b_close = QPushButton("Закрыть")
         b_close.clicked.connect(self.accept)
         foot.addWidget(b_open)
-        foot.addWidget(b_save)
         foot.addStretch(1)
+        foot.addWidget(b_save)
         foot.addWidget(b_close)
         lay.addLayout(foot)
 
@@ -1491,12 +1468,12 @@ class MotdBuilderDialog(QDialog):
         ub = m["utf8_bytes"]
         self.pbBytes.setValue(min(CS16_MOTD_HARD_BYTE_LIMIT, ub))
         if m["fits_utf8"]:
-            self.lblBytes.setText(f"✅ {ub} / 1536 байт ({m['usage_pct']}%)")
-            self.lblBytes.setStyleSheet("color: #3BD484; font-weight: 700;")
+            self.lblBytes.setText(f"{ub} / 1536 байт ({m['usage_pct']}%)")
+            set_qss(self.lblBytes, "color: #3BD484; font-weight: 700;")
         else:
-            self.lblBytes.setText(f"❌ {ub} / 1536 байт (ПРЕВЫШЕН ЛИМИТ!)")
-            self.lblBytes.setStyleSheet("color: #FF6B72; font-weight: 700;")
-        self.lblWarn.setText("\n".join("⚠ " + w for w in m["warnings"]))
+            self.lblBytes.setText(f"{ub} / 1536 байт (превышен лимит)")
+            set_qss(self.lblBytes, "color: #FF6B72; font-weight: 700;")
+        self.lblWarn.setText("\n".join(m["warnings"]))
         self.browser.setHtml(html)
 
     def _minify_html(self) -> None:
@@ -1524,14 +1501,14 @@ class MotdBuilderDialog(QDialog):
         html = self.txtHtml.toPlainText()
         Path(out_p).write_text(html, encoding="utf-8")
         m = measure_motd_bytes(html)
-        QMessageBox.information(self, "motd.txt сохранён!", f"Файл: {out_p}\nРазмер: {m['utf8_bytes']} / 1536 байт")
+        QMessageBox.information(self, "motd.txt сохранён", f"Файл: {out_p}\nРазмер: {m['utf8_bytes']} / 1536 байт")
 
 
 # ===========================================================================
 # 6. MdlGeometryDoctorDialog — Extra #5 (Floor Alignment & Fair-Reg Hitbox Doctor)
 # ===========================================================================
 
-class MdlGeometryDoctorDialog(QDialog):
+class MdlGeometryDoctorDialog(StudioDialog):
     """GoldSrc MDL Geometry, Floor Alignment (Z=-36.5 / 0.0) & Fair-Reg Hitbox Auto-Fit Doctor."""
 
     mdlUpdated = Signal(str)
@@ -1544,10 +1521,7 @@ class MdlGeometryDoctorDialog(QDialog):
         self.resize(1260, 710)
 
         lay = QVBoxLayout(self)
-        lay.addWidget(_step_banner(
-            "<b>🩺 Доктор геометрии, посадки на пол и хитбоксов .mdl (исправление «проваливается в пол» и «не регает»)</b><br>"
-            "Проверяет по эталону CS 1.6 уровень пола (<code>Z = -36.5</code> для игрока, <code>Z = 0.0</code> для <code>w_*</code>), рост и совпадение каждого хитбокса с реальными вершинами костей — и чинит бинарно в 1 клик!"
-        ))
+        lay.addWidget(_step_banner("Сверяет с эталоном CS 1.6 уровень пола, рост и хитбоксы. Помогает, если модель проваливается в пол или по ней не проходят попадания."))
 
         top = QHBoxLayout()
         self.edMdl = QLineEdit(str(self._mdl_path) if self._mdl_path else "")
@@ -1564,7 +1538,7 @@ class MdlGeometryDoctorDialog(QDialog):
 
         self.lblSummary = QLabel("Выберите .mdl для проверки посадки на пол и точности хитбоксов.")
         self.lblSummary.setWordWrap(True)
-        self.lblSummary.setStyleSheet("font-size: 13px; font-weight: 700; color: #F0BA49;")
+        set_qss(self.lblSummary, "font-size: 13px; font-weight: 700; color: #F0BA49;")
         lay.addWidget(self.lblSummary)
 
         cols = QHBoxLayout()
@@ -1574,17 +1548,17 @@ class MdlGeometryDoctorDialog(QDialog):
         self.lblPrevBefore = QLabel("До лечения\n(3D + Хитбоксы)")
         self.lblPrevBefore.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lblPrevBefore.setMinimumSize(250, 290)
-        self.lblPrevBefore.setStyleSheet("background: #0D1118; border: 1px solid #2D394D; border-radius: 6px;")
+        set_qss(self.lblPrevBefore, "background: #0D1118; border: 1px solid #2D394D; border-radius: 6px;")
         self.lblPrevAfter = QLabel("После лечения\n(3D + Хитбоксы)")
         self.lblPrevAfter.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lblPrevAfter.setMinimumSize(250, 290)
-        self.lblPrevAfter.setStyleSheet("background: #0D1118; border: 1px solid #2D394D; border-radius: 6px;")
+        set_qss(self.lblPrevAfter, "background: #0D1118; border: 1px solid #2D394D; border-radius: 6px;")
         pv_row.addWidget(self.lblPrevBefore, 1)
         pv_row.addWidget(self.lblPrevAfter, 1)
         pv_col.addLayout(pv_row, 1)
 
         # Controls under preview
-        act_box = QGroupBox("1-клик бинарное лечение (без декомпиляции и studiomdl)")
+        act_box = QGroupBox("Исправление (без декомпиляции и studiomdl)")
         af = QFormLayout(act_box)
         r_fl = QHBoxLayout()
         self.spShiftZ = QDoubleSpinBox()
@@ -1619,6 +1593,7 @@ class MdlGeometryDoctorDialog(QDialog):
 
         # Right: Hitbox table
         self.tblHb = QTableWidget(0, 5)
+        self.tblHb.setProperty("emptyText", "Откройте модель для проверки")
         self.tblHb.setMinimumWidth(460)
         self.tblHb.setHorizontalHeaderLabels(["#", "Кость", "Сдвиг", "Объём", "Диагноз"])
         for c_i in range(4):
@@ -1642,11 +1617,11 @@ class MdlGeometryDoctorDialog(QDialog):
     def _apply_diagnosis(self, rep: dict[str, Any]) -> None:
         self._diag = rep
         self.spShiftZ.setValue(float(rep["recommended_shift_z"]))
-        iss_txt = " · ".join(i["message"] for i in rep["issues"]) or "✅ Геометрия и хитбоксы в норме!"
+        iss_txt = " · ".join(i["message"] for i in rep["issues"]) or "✅ Геометрия и хитбоксы в норме."
         self.lblSummary.setText(
             f"Оценка: {rep['health_score']}/100  |  {rep['role_desc']}  |  Пол Z={rep['floor_z']} · Рост={rep['height']}u  |  {iss_txt}"
         )
-        self.lblSummary.setStyleSheet(
+        set_qss(self.lblSummary,
             f"font-size: 12px; font-weight: 700; color: {'#3BD484' if rep['health_score'] >= 90 else ('#F0BA49' if rep['health_score'] >= 65 else '#FF6B72')};"
         )
         if rep.get("preview_image") is not None:
@@ -1681,7 +1656,7 @@ class MdlGeometryDoctorDialog(QDialog):
             self.lblPrevAfter.setPixmap(_pil_to_pix(res["after_preview"], 290, 310))
         self.mdlUpdated.emit(res["out_mdl_path"])
         QMessageBox.information(
-            self, "Посадка на пол исправлена!",
+            self, "Посадка на пол исправлена",
             f"Сохранено: {res['out_mdl_path']}\nПол Z: {res['before_floor_z']} → {res['after_floor_z']} (сдвиг {res['applied_shift_z']:+.2f}u)",
         )
 
@@ -1701,6 +1676,6 @@ class MdlGeometryDoctorDialog(QDialog):
             self.lblPrevAfter.setPixmap(_pil_to_pix(res["after_preview"], 290, 310))
         self.mdlUpdated.emit(res["out_mdl_path"])
         QMessageBox.information(
-            self, "Хитбоксы подогнаны по телу!",
+            self, "Хитбоксы подогнаны по телу",
             f"Сохранено: {res['out_mdl_path']}\nОбновлено хитбоксов: {res['hitboxes_patched']}\nПроблемных: {res['before_bad']} → {res['after_bad']}",
         )

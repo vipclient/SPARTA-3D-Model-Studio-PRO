@@ -9,7 +9,9 @@ import time
 from pathlib import Path
 from typing import Any
 
-from sparta_studio.app_info import APP_VERSION, COMPATIBILITY_PROFILES, app_root_dir, is_frozen
+from sparta_studio.theme import set_qss
+from sparta_studio.ui.kit import StudioDialog
+from sparta_studio.app_info import friendly_error, APP_VERSION, COMPATIBILITY_PROFILES, app_root_dir, is_frozen
 from sparta_studio.core.mdl_v10 import MdlModel
 from sparta_studio.core.v36_headless_render import render_mdl_headless_image
 from sparta_studio.core.v36_hl1_profiles import classify_goldsrc_model, detect_goldsrc_installations
@@ -37,7 +39,7 @@ QVBoxLayout = QtWidgets.QVBoxLayout
 QWidget = QtWidgets.QWidget
 
 
-class McpAndHl1Dialog(QDialog):
+class McpAndHl1Dialog(StudioDialog):
     """v3.6.0 Dialog: MCP Server (15 tools for AI agents) + Half-Life 1 (valve/) & CS 1.6 Profile Hub."""
 
     profileSelected = Signal(str)
@@ -77,12 +79,7 @@ class McpAndHl1Dialog(QDialog):
         lay.setSpacing(10)
 
         lay.addWidget(
-            _step_banner(
-                "<b>🤖 Встроенный MCP-сервер (JSON-RPC 2.0 · stdio · без внешних зависимостей)</b><br>"
-                "Подключите SPARTA 3D Model Studio PRO к Claude Desktop, Cursor, Windsurf, Codex CLI или Antigravity. "
-                "ИИ-агент сможет анализировать, валидировать, рендерить в 3D (headless CPU, с FOV и кадром анимации), "
-                "оптимизировать полигоны без потерь, редактировать текстуры/свечение/аксессуары и проверять карты .bsp и FastDL!"
-            )
+            _step_banner("Подключите студию к Claude Desktop, Cursor, Windsurf, Codex CLI или Antigravity. Агент сможет проверять, рендерить и оптимизировать модели, править текстуры, проверять карты и FastDL.")
         )
 
         # Config + Quick Actions
@@ -99,12 +96,11 @@ class McpAndHl1Dialog(QDialog):
         top_row.addWidget(self.cbMcpMode, 1)
 
         btn_copy = QPushButton("📋 Копировать JSON")
-        btn_copy.setProperty("accent", "sparta")
+        btn_copy.setProperty("accent", "ok")
         btn_copy.clicked.connect(self._copy_mcp_json)
         top_row.addWidget(btn_copy)
 
         btn_test = QPushButton("🧪 Живой тест MCP (stdio)")
-        btn_test.setProperty("accent", "ok")
         btn_test.clicked.connect(self._run_live_mcp_self_test)
         top_row.addWidget(btn_test)
         cfg_lay.addLayout(top_row)
@@ -112,11 +108,11 @@ class McpAndHl1Dialog(QDialog):
         self.txtMcpConfig = QPlainTextEdit()
         self.txtMcpConfig.setReadOnly(True)
         self.txtMcpConfig.setMaximumHeight(128)
-        self.txtMcpConfig.setStyleSheet("font-family: Consolas, 'Courier New', monospace; font-size: 12px;")
+        set_qss(self.txtMcpConfig, "font-family: Consolas, 'Courier New', monospace; font-size: 12px;")
         cfg_lay.addWidget(self.txtMcpConfig)
 
         self.lblMcpStatus = QLabel(f"Статус: готов к запуску (--mcp · {len(MCP_TOOLS)} инструментов · JSON-RPC 2.0 stdio)")
-        self.lblMcpStatus.setStyleSheet("color: #93D9A6; font-weight: 600;")
+        set_qss(self.lblMcpStatus, "color: #93D9A6; font-weight: 600;")
         cfg_lay.addWidget(self.lblMcpStatus)
         lay.addWidget(cfg_box)
 
@@ -158,10 +154,12 @@ class McpAndHl1Dialog(QDialog):
             "bsp_batch_clean_ads": "Пакетная очистка и ребрендинг всей папки карт maps/*.bsp + FastDL .bz2 зеркало",
             "bsp_overview_radar": "Автогенератор 2D-радара overviews/<map>.bmp + .txt из 3D-геометрии .bsp",
             "bsp_entities_and_spawns": "Инспектор Entities карты .bsp и проверка коллизий спавнов + экспорт CSDM",
-            "server_fps_profiler": "Профайлер «FPS и вес сборки» cstrike/ (ТОП-20 + 1-клик оптимизация QEM/WAV)",
+            "server_fps_profiler": "Профайлер «FPS и вес сборки» cstrike/ (ТОП-20 и оптимизация QEM/WAV)",
             "bsp_embed_wads": "Вшивание внешних .wad текстур внутрь .bsp (Анти-краш Couldn't open *.wad)",
             "maps_preflight_audit": "Pre-Flight аудит всех карт maps/*.bsp (+ генератор .res и mapcycle.txt)",
             "mdl_geometry_hitbox_doctor": "Доктор посадки на пол (Z=-36.5/0) и честных хитбоксов .mdl (бинарно)",
+            "weaponlist_generate": "Генератор CS 1.6 WeaponList (sprites/weapon_*.txt + MSG_WeaponList AMXX 1.10)",
+            "hud_message_generate": "Проверка координат/цветов HUD и DHUD (зоны CS 1.6 + код AMXX 1.10 и .cfg)",
             "fastdl_audit_and_mirror": "Аудит FastDL и Linux-регистра, сборка .bz2 зеркала и live HTTP-тест sv_downloadurl",
             "server_audit_cstrike": "Ревизор сборки cstrike/ и valve/: битые WAV/*T.mdl/.spr, лимит 512 precache и авто-фикс",
             "hl1_cs16_detect_profile": "Поиск Steam CS 1.6 (cstrike/) и Half-Life 1 (valve/) + классификация .mdl",
@@ -180,7 +178,7 @@ class McpAndHl1Dialog(QDialog):
         self.lblRenderPreview = QLabel("Нажмите кнопку ниже,\nчтобы проверить CPU-рендер\nбез OpenGL (как видит ИИ).")
         self.lblRenderPreview.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lblRenderPreview.setMinimumSize(250, 210)
-        self.lblRenderPreview.setStyleSheet("background: #10141C; border: 1px solid #2A3446; border-radius: 6px; color: #9AA6BC;")
+        set_qss(self.lblRenderPreview, "background: #10141C; border: 1px solid #2A3446; border-radius: 6px; color: #9AA6BC;")
         ren_lay.addWidget(self.lblRenderPreview, 1)
 
         self.cbRenderPreset = QComboBox()
@@ -209,8 +207,8 @@ class McpAndHl1Dialog(QDialog):
 
     def _copy_mcp_json(self) -> None:
         QApplication.clipboard().setText(self.txtMcpConfig.toPlainText())
-        self.lblMcpStatus.setText("✅ JSON-конфигурация MCP скопирована в буфер обмена!")
-        self.lblMcpStatus.setStyleSheet("color: #3BD484; font-weight: 600;")
+        self.lblMcpStatus.setText("JSON-конфигурация MCP скопирована в буфер обмена.")
+        set_qss(self.lblMcpStatus, "color: #3BD484; font-weight: 600;")
 
     def _run_live_mcp_self_test(self) -> None:
         t0 = time.perf_counter()
@@ -258,11 +256,11 @@ class McpAndHl1Dialog(QDialog):
             proto = (r_init or {}).get("result", {}).get("protocolVersion", "?")
             tools_n = len((r_list or {}).get("result", {}).get("tools", []))
             ms = round((time.perf_counter() - t0) * 1000.0, 1)
-            self.lblMcpStatus.setText(f"✅ Живой тест MCP пройден: protocol {proto} · {tools_n} инструментов · ответ за {ms} мс!")
-            self.lblMcpStatus.setStyleSheet("color: #3BD484; font-weight: 700;")
+            self.lblMcpStatus.setText(f"Живой тест MCP пройден: protocol {proto} · {tools_n} инструментов · ответ за {ms} мс.")
+            set_qss(self.lblMcpStatus, "color: #3BD484; font-weight: 700;")
         except Exception as exc:
-            self.lblMcpStatus.setText(f"❌ Ошибка теста MCP: {exc}")
-            self.lblMcpStatus.setStyleSheet("color: #FF6B72; font-weight: 700;")
+            self.lblMcpStatus.setText(f"Ошибка теста MCP: {exc}")
+            set_qss(self.lblMcpStatus, "color: #FF6B72; font-weight: 700;")
 
     def _run_headless_render_preview(self) -> None:
         if self.current_mdl is None:
@@ -285,11 +283,11 @@ class McpAndHl1Dialog(QDialog):
             )
             self.lblRenderPreview.setPixmap(pix)
             self.lblMcpStatus.setText(
-                f"✅ Headless CPU 3D-рендер: {meta['elapsed_ms']} мс · {meta['triangles_rendered']} tris · FOV {meta['fov_deg']:.0f}°"
+                f"Headless CPU 3D-рендер: {meta['elapsed_ms']} мс · {meta['triangles_rendered']} полиг. · FOV {meta['fov_deg']:.0f}°"
             )
-            self.lblMcpStatus.setStyleSheet("color: #39D2F7; font-weight: 600;")
+            set_qss(self.lblMcpStatus, "color: #39D2F7; font-weight: 600;")
         except Exception as exc:
-            QMessageBox.warning(self, "Ошибка рендера", str(exc))
+            QMessageBox.warning(self, "Ошибка рендера", friendly_error(exc))
 
     # ------------------------------------------------------------------
     # Tab 2: Half-Life 1 (valve/) & CS 1.6 (cstrike/) Profile Hub
@@ -301,11 +299,7 @@ class McpAndHl1Dialog(QDialog):
         lay.setSpacing(10)
 
         lay.addWidget(
-            _step_banner(
-                "<b>☢️ Полная поддержка Half-Life 1 (valve/) и Counter-Strike 1.6 (cstrike/)</b><br>"
-                "Обе игры работают на едином движке GoldSrc (StudioMDL v10, BSP v30, WAD3, SPR v2). "
-                "Профиль Half-Life 1 учитывает особенности оригинальных NPC и оружия valve/ (нестандартные размеры текстур, контроллеры мимики, хитбоксы)."
-            )
+            _step_banner("Обе игры работают на движке GoldSrc. Профиль Half-Life 1 учитывает особенности моделей valve/: размеры текстур, мимику и хитбоксы.")
         )
 
         # Profile Switcher
@@ -313,7 +307,7 @@ class McpAndHl1Dialog(QDialog):
         prof_lay = QHBoxLayout(prof_box)
         self.cbGameProfile = QComboBox()
         for k, v in COMPATIBILITY_PROFILES.items():
-            self.cbGameProfile.addItem(f"{v['name_ru']}  (≤{v['max_verts_per_submodel']} verts · ≤{v['max_textures']} tex)", k)
+            self.cbGameProfile.addItem(f"{v['name_ru']}  (≤{v['max_verts_per_submodel']} верш. · ≤{v['max_textures']} текст.)", k)
         idx = self.cbGameProfile.findData(self.active_profile)
         if idx >= 0:
             self.cbGameProfile.setCurrentIndex(idx)
@@ -376,7 +370,7 @@ class McpAndHl1Dialog(QDialog):
                 f"Файл: {c['name']}  ({c['file']})",
                 f"Игра / профиль: {c['recommended_profile_name']}  [{c['game']}]",
                 f"Роль: {c['role_ru']}",
-                f"Геометрия: {c['triangles']} tris · {c['vertices']} verts · {c['bones']} костей · {c['textures']} текстур · {c['sequences']} анимаций · {c['hitboxes']} хитбоксов",
+                f"Геометрия: {c['triangles']} полиг. · {c['vertices']} верш. · {c['bones']} костей · {c['textures']} текстур · {c['sequences']} анимаций · {c['hitboxes']} хитбоксов",
                 "Причины определения: " + "; ".join(c["reasons"]),
             ]
             self.txtModelClass.setPlainText("\n".join(lines))

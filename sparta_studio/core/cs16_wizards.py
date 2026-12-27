@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import re
 import shutil
 from pathlib import Path
 from typing import Any
+
+import numpy as np
 
 from sparta_studio.app_info import discover_tools
 from sparta_studio.core.geometry_ops import transform_smd
@@ -170,7 +173,7 @@ def replace_weapon_hands(
     qc_f.write_bytes(("\n".join(qc_lines) + "\n").replace("\r\n", "\n").encode("latin-1", errors="replace"))
     comp = compile_qc(qc_f, cwd=bdir, extra_tex_flags=all_flags, fallback_base_mdl=master_src)
     if not comp["ok"] or not comp["mdl_path"]:
-        raise RuntimeError(f"Ошибка замены рук/перчаток:\n{comp['hint']}\n{comp['log'][-1500:]}")
+        raise RuntimeError(f"Ошибка замены рук/перчаток:\n{comp['hint']}")
     shutil.copy2(comp["mdl_path"], out_t)
     return {
         "mdl_path": str(out_t),
@@ -179,6 +182,42 @@ def replace_weapon_hands(
         "align_mode": align_mode,
         "validation": comp["validation"],
     }
+
+
+def _rebase_qc_bone_refs(misc: list[str], ref: SmdData, bone_idx: int) -> list[str]:
+    """
+    studiomdl drops bones without vertices, so $attachment/$hbox lines that point at them break the build.
+    Move such lines onto the weapon bone, keeping their place in the reference pose.
+    """
+    from sparta_studio.core.paint_decal import compute_smd_bind_bone_matrices
+
+    mats = compute_smd_bind_bone_matrices(ref)
+    by_name = {nd.name.lower(): nd.index for nd in ref.nodes}
+    parents = {nd.index: nd.parent for nd in ref.nodes}
+    alive = {bone_idx}
+    cur = parents.get(bone_idx, -1)
+    while cur >= 0 and cur not in alive:
+        alive.add(cur)
+        cur = parents.get(cur, -1)
+    name = next(nd.name for nd in ref.nodes if nd.index == bone_idx)
+    rot, org = mats[bone_idx][:, :3], mats[bone_idx][:, 3]
+
+    out: list[str] = []
+    for ln in misc:
+        m = re.match(r'^(\s*\$(attachment|hbox)\s+\S+\s+)"([^"]*)"\s+([-+0-9.eE\s]+?)\s*$', ln, re.IGNORECASE)
+        src = by_name.get(m.group(3).lower()) if m else None
+        if m is None or src in alive:
+            out.append(ln)
+            continue
+        nums = [float(v) for v in m.group(4).split()]
+        if src is None or len(nums) not in (3, 6):
+            continue
+        lo, hi = nums[:3], nums[-3:]
+        pts = np.array([[x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])])
+        loc = (pts @ mats[src][:, :3].T + mats[src][:, 3] - org) @ rot
+        vals = loc[0] if len(nums) == 3 else np.concatenate([loc.min(axis=0), loc.max(axis=0)])
+        out.append(f'{m.group(1)}"{name}" ' + " ".join(f"{v:.6f}" for v in vals))
+    return out
 
 
 def generate_v_p_w_suite(
@@ -249,7 +288,7 @@ def generate_v_p_w_suite(
         f'$body "studio" "w_ref"\n$flags 0\n$sequence "idle" "idle" fps 15 loop\n').replace("\r\n", "\n").encode("latin-1", errors="replace"))
     w_comp = compile_qc(w_qc, cwd=w_dir, extra_tex_flags=w_fl)
     if not w_comp["ok"] or not w_comp["mdl_path"]:
-        raise RuntimeError(f"Ошибка генерации w_ модели:\n{w_comp['hint']}\n{w_comp['log'][-1200:]}")
+        raise RuntimeError(f"Ошибка генерации w_ модели:\n{w_comp['hint']}")
     w_out = out_d / f"w_{clean_name}.mdl"
     shutil.copy2(w_comp["mdl_path"], w_out)
 
@@ -293,7 +332,7 @@ def generate_v_p_w_suite(
             shutil.copy2(af, p_dir / "anims" / af.name)
         pt_tail = extract_qc_tail_directives(pt_dec["qc_path"])
         p_seqs = pt_tail["sequences"]
-        p_misc = pt_tail["misc"]
+        p_misc = _rebase_qc_bone_refs(pt_tail["misc"], pt_smd, r_hand)
     else:
         notes.append("Эталон p_*.mdl не найден — создана базовая p_-модель с костью Bip01 R Hand (рекомендуется уточнить шаблон).")
         p_nodes = [SmdNode(0, "Bip01 R Hand", -1)]
@@ -331,7 +370,7 @@ def generate_v_p_w_suite(
         ]) + "\n").replace("\r\n", "\n").encode("latin-1", errors="replace"))
     p_comp = compile_qc(p_qc, cwd=p_dir, extra_tex_flags=p_fl)
     if not p_comp["ok"] or not p_comp["mdl_path"]:
-        raise RuntimeError(f"Ошибка генерации p_ модели:\n{p_comp['hint']}\n{p_comp['log'][-1200:]}")
+        raise RuntimeError(f"Ошибка генерации p_ модели:\n{p_comp['hint']}")
     p_out = out_d / f"p_{clean_name}.mdl"
     shutil.copy2(p_comp["mdl_path"], p_out)
 

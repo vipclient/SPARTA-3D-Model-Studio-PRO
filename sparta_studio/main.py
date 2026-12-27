@@ -27,7 +27,7 @@ QSurfaceFormat = QtGui.QSurfaceFormat
 QApplication = QtWidgets.QApplication
 QMessageBox = QtWidgets.QMessageBox
 
-from sparta_studio.app_info import APP_AUTHOR, APP_NAME, APP_VERSION, app_root_dir, bundle_resource_dir, error_log_path
+from sparta_studio.app_info import APP_AUTHOR, APP_NAME, APP_VERSION, app_root_dir, bundle_resource_dir, error_log_path, friendly_error
 
 # Disable PyOpenGL's automatic per-call glGetError() exceptions!
 # On Windows 7 + legacy OpenGL 2.x drivers (e.g. Intel 4 Series / GMA / ig4icd64.dll),
@@ -190,18 +190,17 @@ def _install_exception_hook() -> None:
 
     def _hook(exc_type, exc_value, exc_tb):
         tb_text = "".join(traceback.format_exception(exc_type, exc_value, exc_tb))
-        log_p = _write_error_log(f"Unhandled {exc_type.__name__}", tb_text)
+        _write_error_log(f"Unhandled {exc_type.__name__}", tb_text)
         now = time.monotonic()
         if not state["busy"] and (now - state["last_popup"]) >= 5.0:
             state["busy"] = True
             state["last_popup"] = now
             try:
                 if QApplication.instance() is not None:
-                    where = f"\n\nПодробный лог сохранён:\n{log_p}" if log_p else ""
                     QMessageBox.critical(
                         None,
                         f"{APP_NAME} — Ошибка",
-                        f"Произошла непредвиденная ошибка:\n{exc_value}{where}",
+                        friendly_error(exc_value),
                     )
             except Exception:
                 pass

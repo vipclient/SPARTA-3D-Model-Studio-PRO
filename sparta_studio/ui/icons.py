@@ -10,6 +10,7 @@ import math
 from functools import lru_cache
 
 from sparta_studio.qt_compat import QtCore, QtGui
+from sparta_studio.theme import map_color
 
 Qt = QtCore.Qt
 QPointF = QtCore.QPointF
@@ -31,9 +32,124 @@ def _pen(color: str | QColor, width: float = 1.65) -> QPen:
     return p
 
 
-@lru_cache(maxsize=256)
-def get_icon(name: str, color: str = "#DCE6F5", size: int = 18, accent: str = "#F0BA49") -> QIcon:
-    """Return a razor-sharp 2x HiDPI vector QIcon drawn on a 24x24 virtual canvas."""
+# Line icons on the 24x24 canvas. "M x y L x y ... Z" - polyline, "C x y r" - circle, "R x y w h r" - rounded
+# rectangle, "Q x1 y1 cx cy x2 y2" - arc, "D x y r" - dot. A leading "*" draws the shape in the accent colour.
+_LINE_ICONS: dict[str, str] = {
+    "home": "M 4 11 L 12 4 L 20 11; M 6 9.5 L 6 20 L 18 20 L 18 9.5; *M 10 20 L 10 14 L 14 14 L 14 20",
+    "export": "M 5 14 L 5 20 L 19 20 L 19 14; *M 12 15 L 12 4; *M 8 8 L 12 4 L 16 8",
+    "import": "M 5 14 L 5 20 L 19 20 L 19 14; *M 12 4 L 12 15; *M 8 11 L 12 15 L 16 11",
+    "dot": "C 12 12 8; *D 12 12 3",
+    "circle_cross": "C 12 12 5.5; *M 12 2.5 L 12 8.5; *M 12 15.5 L 12 21.5; *M 2.5 12 L 8.5 12; *M 15.5 12 L 21.5 12",
+    "recent": "C 12 12 8; *M 12 7.5 L 12 12 L 15.5 14",
+    "floor": "M 3 17 L 9 7 L 21 7; M 3 17 L 15 17 L 21 7; *M 6 12 L 18 12; *M 9 17 L 15 7",
+    "prev": "M 17 6 L 9 12 L 17 18 Z; M 6 6 L 6 18",
+    "next": "M 7 6 L 15 12 L 7 18 Z; M 18 6 L 18 18",
+    "bones": "M 8 16 L 16 8; *C 6.5 15.5 2; *C 8.5 17.5 2; *C 15.5 6.5 2; *C 17.5 8.5 2",
+    "hitbox": "M 4 8 L 4 4 L 8 4; M 16 4 L 20 4 L 20 8; M 20 16 L 20 20 L 16 20; M 8 20 L 4 20 L 4 16; *R 8.5 8.5 7 7 1",
+    "pin": "M 12 21 L 12 14; *C 12 9 5; D 12 9 1.6",
+    "vertices": "M 6 18 L 12 6 L 18 18 Z; *D 6 18 2.2; *D 12 6 2.2; *D 18 18 2.2",
+    "sliders": "M 4 7 L 20 7; M 4 12 L 20 12; M 4 17 L 20 17; *D 9 7 2.4; *D 15 12 2.4; *D 8 17 2.4",
+    "command": "R 3 5 18 14 2.5; *M 7 10 L 10 12.5 L 7 15; M 12.5 15.5 L 17 15.5",
+    "plus": "*M 12 5 L 12 19; *M 5 12 L 19 12",
+    "copy": "R 8 8 12 12 2; *M 16 5 L 6 5 L 5 6 L 5 16",
+    "refresh": "Q 5 10 12 1 19 9; M 19 4 L 19 9 L 14 9; *Q 19 14 12 23 5 15; *M 5 20 L 5 15 L 10 15",
+    "lock": "R 5 11 14 9 2; *M 8 11 L 8 8 L 9.5 5 L 14.5 5 L 16 8 L 16 11",
+    "server": "R 4 4 16 6.5 1.5; R 4 13.5 16 6.5 1.5; *D 8 7.2 1.2; *D 8 16.7 1.2; M 12 7.2 L 17 7.2; M 12 16.7 L 17 16.7",
+    "plugin": "R 6 9 12 8 2; *M 9 9 L 9 4; *M 15 9 L 15 4; M 12 17 L 12 21",
+    "user": "*C 12 8 3.8; M 5 20 L 6 16 L 9 14.5 L 15 14.5 L 18 16 L 19 20",
+    "shirt": "M 8 4 L 4 7 L 6 11 L 8 10 L 8 20 L 16 20 L 16 10 L 18 11 L 20 7 L 16 4; *M 8 4 L 12 7 L 16 4",
+    "star": "*M 12 4 L 14.4 9.2 L 20 9.9 L 15.9 13.8 L 17 19.4 L 12 16.6 L 7 19.4 L 8.1 13.8 L 4 9.9 L 9.6 9.2 Z",
+    "warning": "M 12 4 L 21 19 L 3 19 Z; *M 12 9.5 L 12 14; *D 12 16.5 1",
+    "stop": "*R 7 7 10 10 1.5",
+    "close": "M 6 6 L 18 18; M 18 6 L 6 18",
+    "check": "*M 5 12.5 L 10 17 L 19 7",
+    "merge": "M 5 4 L 5 9 L 12 14 L 19 9 L 19 4; *M 12 14 L 12 20; *M 9 17.5 L 12 20.5 L 15 17.5",
+    "poly": "M 12 3 L 20 8 L 20 16 L 12 21 L 4 16 L 4 8 Z; *M 4 8 L 12 12 L 20 8; *M 12 12 L 12 21; *M 4 16 L 12 12 L 20 16",
+    "ruler": "M 4 16 L 16 4 L 20 8 L 8 20 Z; *M 8 12 L 10 14; *M 11 9 L 13 11; *M 14 6 L 16 8",
+    "film": "R 3 5 18 14 2; M 7 5 L 7 19; M 17 5 L 17 19; *M 10.5 9.5 L 14 12 L 10.5 14.5 Z",
+    "image": "R 3 5 18 14 2; *C 8 10 1.6; M 4 17 L 9.5 12.5 L 13 15.5 L 16 12.5 L 20 16.5",
+    "file": "M 6 3 L 14 3 L 18 7 L 18 21 L 6 21 Z; *M 9 12 L 15 12; *M 9 16 L 15 16; M 14 3 L 14 7 L 18 7",
+    "list": "*D 5 7 1.2; *D 5 12 1.2; *D 5 17 1.2; M 9 7 L 20 7; M 9 12 L 20 12; M 9 17 L 20 17",
+    "globe": "C 12 12 8.5; *M 3.5 12 L 20.5 12; *Q 12 3.5 6 12 12 20.5; *Q 12 3.5 18 12 12 20.5",
+    "chart": "M 4 4 L 4 20 L 20 20; *M 8 16 L 8 12; *M 12 16 L 12 8; *M 16 16 L 16 10",
+    "scissors": "C 7 17 2.5; C 17 17 2.5; *M 8.5 15 L 16 4; *M 15.5 15 L 8 4",
+    "tag": "M 4 4 L 12 4 L 20 12 L 12 20 L 4 12 Z; *D 8.5 8.5 1.6",
+    "snow": "*M 12 3 L 12 21; *M 4.2 7.5 L 19.8 16.5; *M 19.8 7.5 L 4.2 16.5",
+    "panel": "R 3 5 18 14 2; *M 9 5 L 9 19",
+    "help": "C 12 12 8.5; *Q 9.5 9.5 12 5.5 14.3 10; *M 14.3 10 L 12 12.3 L 12 13.6; *D 12 16.6 1",
+    "minus": "*M 5 12 L 19 12",
+    "stand": "M 3 20 L 21 20; C 12 5.5 2.2; M 12 8 L 12 14; M 8.5 10.5 L 15.5 10.5; M 9 19.5 L 12 14 L 15 19.5; *M 19.5 5 L 19.5 16; *M 17.2 13.7 L 19.5 16 L 21.8 13.7",
+    "bulb": "Q 9 14.5 4 9 9 5; Q 9 5 12 3 15 5; Q 15 5 20 9 15 14.5; M 9 14.5 L 9 17 L 15 17 L 15 14.5; *M 10 20 L 14 20; *M 12 16 L 12 11; *M 10 9.5 L 12 11 L 14 9.5",
+    "split": "R 3 5 18 14 2; *M 12 3 L 12 21; M 6.5 14.5 L 9 9.5; *M 15 14.5 L 17.5 9.5",
+    "swatches": "R 4 4 7 7 1.5; *R 13 4 7 7 1.5; *R 4 13 7 7 1.5; R 13 13 7 7 1.5",
+    "hud": "R 3 4 18 13 2; *M 6.5 13.5 L 10.5 13.5; *M 15 13.5 L 17.5 13.5; M 12 7 L 12 11; M 10 9 L 14 9; M 9 20 L 15 20",
+    "hat": "M 6.5 15 L 8 7 L 16 7 L 17.5 15; *Q 3 15 12 20 21 15; *M 7 12 L 17 12",
+    "left": "M 19 12 L 5 12; *M 11 6 L 5 12 L 11 18",
+    "right": "M 5 12 L 19 12; *M 13 6 L 19 12 L 13 18",
+    "up": "M 12 19 L 12 5; *M 6 11 L 12 5 L 18 11",
+    "down": "M 12 5 L 12 19; *M 6 13 L 12 19 L 18 13",
+    "more": "*D 5 12 1.8; *D 12 12 1.8; *D 19 12 1.8",
+    "eye_off": "Q 3 12 12 4 21 12; Q 3 12 12 20 21 12; *M 5 19 L 19 5",
+    "bell": "M 6 17 L 18 17 L 16.5 14.5 L 16.5 10 L 14.5 7 L 9.5 7 L 7.5 10 L 7.5 14.5 Z; *M 10.5 20 L 13.5 20",
+}
+
+
+def _draw_line_icon(p: QPainter, spec: str, main: QColor, accent: QColor) -> None:
+    for shape in spec.split(";"):
+        shape = shape.strip()
+        color = main
+        if shape.startswith("*"):
+            shape, color = shape[1:].strip(), accent
+        parts = shape.split()
+        kind, nums = parts[0], [float(v) for v in parts[1:] if v not in ("L", "Z")]
+        p.setPen(_pen(color, 1.75))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        if kind == "M":
+            pts = [QPointF(nums[i], nums[i + 1]) for i in range(0, len(nums), 2)]
+            if parts[-1] == "Z":
+                pts.append(pts[0])
+            p.drawPolyline(QtGui.QPolygonF(pts))
+        elif kind == "C":
+            p.drawEllipse(QPointF(nums[0], nums[1]), nums[2], nums[2])
+        elif kind == "D":
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(color)
+            p.drawEllipse(QPointF(nums[0], nums[1]), nums[2], nums[2])
+        elif kind == "R":
+            p.drawRoundedRect(QRectF(*nums[:4]), nums[4], nums[4])
+        elif kind == "Q":
+            path = QPainterPath(QPointF(nums[0], nums[1]))
+            path.quadTo(nums[2], nums[3], nums[4], nums[5])
+            p.drawPath(path)
+
+
+_ICON_SPECS: dict[int, tuple[str, str, int, str]] = {}
+
+
+def get_icon(name: str, color: str = "text2", size: int = 18, accent: str = "gold") -> QIcon:
+    """Vector icon tinted for the active theme. ``color``/``accent`` are palette tokens or literal colours."""
+    icon = _render_icon(name, map_color(color), size, map_color(accent))
+    if len(_ICON_SPECS) > 4096:
+        _ICON_SPECS.clear()
+    _ICON_SPECS[icon.cacheKey()] = (name, color, size, accent)
+    return icon
+
+
+def retint_icon(icon: QIcon) -> QIcon | None:
+    """Same icon in the colours of the current theme, None if it was not made by :func:`get_icon`."""
+    spec = None if icon.isNull() else _ICON_SPECS.get(icon.cacheKey())
+    return get_icon(*spec) if spec else None
+
+
+def tint_for_primary(icon: QIcon) -> QIcon:
+    """Dark variant of a studio icon for buttons filled with the primary colour."""
+    spec = None if icon.isNull() else _ICON_SPECS.get(icon.cacheKey())
+    return get_icon(spec[0], "on_primary", spec[2], "on_primary") if spec else icon
+
+
+@lru_cache(maxsize=1024)
+def _render_icon(name: str, color: str, size: int, accent: str) -> QIcon:
+    """Draw a razor-sharp 2x HiDPI vector icon on a 24x24 virtual canvas."""
     dpr = 2
     px = QPixmap(size * dpr, size * dpr)
     px.fill(Qt.GlobalColor.transparent)
@@ -443,11 +559,13 @@ def get_icon(name: str, color: str = "#DCE6F5", size: int = 18, accent: str = "#
 
     elif name == "weapon":
         # Minimalist tactical rifle silhouette
-        p.drawLine(QPointF(3.5, 13.5), QPointF(20.5, 10.5))
-        p.drawLine(QPointF(7.5, 13.0), QPointF(6.5, 17.5))
-        p.drawLine(QPointF(12.8, 12.0), QPointF(14.0, 16.8))
+        body = QtGui.QPolygonF([QPointF(x, y) for x, y in (
+            (2.5, 9.0), (6.5, 9.0), (8.0, 8.0), (16.5, 8.0), (16.5, 9.3), (21.5, 9.3), (21.5, 10.7), (16.5, 10.7), (15.0, 12.0),
+            (9.8, 12.0), (8.6, 16.5), (6.2, 16.5), (7.2, 12.0), (2.5, 13.5),
+        )])
+        p.drawPolygon(body)
         p.setPen(_pen(c_acc, 1.85))
-        p.drawLine(QPointF(9.0, 9.5), QPointF(14.8, 8.4))
+        p.drawLine(QPointF(12.6, 12.2), QPointF(14.0, 17.2))
 
     elif name == "import3d":
         p.drawRoundedRect(QRectF(4.2, 12.8, 15.6, 7.2), 2.0, 2.0)
@@ -532,6 +650,9 @@ def get_icon(name: str, color: str = "#DCE6F5", size: int = 18, accent: str = "#
         p.setPen(_pen(c_acc, 1.8))
         p.drawRoundedRect(QRectF(11.0, 9.2, 9.5, 5.6), 2.8, 2.8)
 
+    elif name in _LINE_ICONS:
+        _draw_line_icon(p, _LINE_ICONS[name], c_main, c_acc)
+
     else:
         p.drawEllipse(QPointF(12, 12), 7.0, 7.0)
 
@@ -564,50 +685,22 @@ def make_color_dot_icon(hex_color: str, size: int = 14) -> QIcon:
     return QIcon(px)
 
 
+def make_swatch_icon(hex_color: str, size: int = 16, gap: int = 4) -> QIcon:
+    """Rounded colour sample with a thin outline that stays visible on both themes; ``gap`` separates it from the caption."""
+    dpr = 2
+    px = QPixmap((size + gap) * dpr, size * dpr)
+    px.fill(Qt.GlobalColor.transparent)
+    p = QPainter(px)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    p.scale(dpr, dpr)
+    p.setPen(QPen(QColor(map_color("text3")), 1.0))
+    p.setBrush(QColor(hex_color))
+    p.drawRoundedRect(QRectF(0.5, 0.5, size - 1.0, size - 1.0), 3.5, 3.5)
+    p.end()
+    px.setDevicePixelRatio(float(dpr))
+    return QIcon(px)
+
+
 def make_brand_badge_pixmap(size: int = 56) -> QPixmap:
     """Large high-resolution SPARTA 3D crest pixmap for the Welcome Hero canvas."""
     return get_icon("brand_shield", "#FFF4D6", size, "#F0BA49").pixmap(size, size)
-
-
-# Quick-Start Task Key -> (icon_name, accent_color_hex)
-QUICK_ACTION_ICONS: dict[str, tuple[str, str]] = {
-    "overlay_meshes": ("layers", "#39D2F7"),
-    "decal_3d_proj": ("image_fit", "#F0BA49"),
-    "animated_glow": ("bolt", "#00F0FF"),
-    "weapon_pack": ("weapon", "#FF6B72"),
-    "cso_adapter": ("import3d", "#3BD484"),
-    "skin_pack": ("pack", "#F2B63D"),
-    "skin_kitbash": ("kitbash", "#E56B4E"),
-    "team_recolor": ("palette", "#5DA6FF"),
-    "decal_logo": ("text", "#F2C14E"),
-    "weapon_skins": ("weapon", "#E55966"),
-    "port_3d": ("import3d", "#9C7CFF"),
-    "optimize": ("bolt", "#F5BE42"),
-    "doctor_fairplay": ("doctor", "#3BD484"),
-    "sprite_studio": ("sprites", "#3BD484"),
-    "crosshair_studio": ("target", "#39D2F7"),
-    "spray_creator": ("spray", "#F28B3C"),
-    "bsp_studio": ("maps", "#5DA6FF"),
-    "bsp_ad_cleaner": ("maps", "#F0BA49"),
-    "bsp_batch_ads": ("maps", "#FF8C42"),
-    "bsp_entities": ("code", "#39D2F7"),
-    "bsp_overview": ("target", "#3BD484"),
-    "bsp_spawns_csdm": ("target", "#FF6B72"),
-    "fps_profiler": ("bolt", "#F0BA49"),
-    "skin_readability": ("eye", "#00E5FF"),
-    "hud_icon_editor": ("sprites", "#F0BA49"),
-    "motd_builder": ("text", "#5DA6FF"),
-    "skybox_studio": ("sky", "#B185FF"),
-    "sound_studio": ("sound", "#3BD484"),
-    "server_auditor": ("auditor", "#3BD484"),
-    "amxx_plugin": ("code", "#F2B63D"),
-    "bone_rig_paint": ("kitbash", "#FF8C42"),
-    "fastdl_manager": ("auditor", "#39D2F7"),
-    "combat_sim": ("target", "#FF6B72"),
-    "hats_pack": ("pack", "#F0BA49"),
-    "texture_remaster": ("palette", "#B185FF"),
-    "anim_donor": ("weapon", "#39D2F7"),
-    "presets_updates": ("hub", "#F0BA49"),
-    "mcp_server": ("code", "#39D2F7"),
-    "hl1_profile": ("doctor", "#F28B3C"),
-}

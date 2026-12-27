@@ -622,7 +622,7 @@ def repair_mdl_doctor(
         )
         comp = compile_qc(qc_p, cwd=dec["out_dir"], extra_tex_flags=t_flags, fallback_base_mdl=san_mdl)
         if not comp["ok"] or not comp["mdl_path"]:
-            raise RuntimeError(f"Ошибка пересборки в Докторе MDL:\n{comp['hint']}\n{comp['log'][-1000:]}")
+            raise RuntimeError(f"Ошибка пересборки в Докторе MDL:\n{comp['hint']}")
         final_bytes = Path(comp["mdl_path"]).read_bytes()
         if fix_bbox:
             final_bytes, bbox_fixes = _sanitize_mdl_binary_in_memory(final_bytes, fix_bbox=True, strip_traps=False)
@@ -1001,7 +1001,7 @@ def align_player_skin_to_fair_hitboxes(
         )
         comp = compile_qc(qc_p, cwd=dec["out_dir"], extra_tex_flags=t_flags, fallback_base_mdl=src)
         if not comp["ok"] or not comp["mdl_path"]:
-            raise RuntimeError(f"Ошибка пересборки при выравнивании Fair-Play:\n{comp['hint']}\n{comp['log'][-1000:]}")
+            raise RuntimeError(f"Ошибка пересборки при выравнивании Fair-Play:\n{comp['hint']}")
         working_mdl = work / "aligned_mesh.mdl"
         shutil.copy2(comp["mdl_path"], working_mdl)
 
@@ -1526,7 +1526,7 @@ def port_modern_3d_to_cs16_mdl(
 
     comp = compile_qc(qc_p, cwd=bdir, fallback_base_mdl=None)
     if not comp["ok"] or not comp["mdl_path"]:
-        raise RuntimeError(f"Ошибка компиляции портированной модели:\n{comp['hint']}\n{comp['log'][-1000:]}")
+        raise RuntimeError(f"Ошибка компиляции портированной модели:\n{comp['hint']}")
 
     built_p = Path(comp["mdl_path"])
     if target_role == "player_skin" and sas_ref_path is not None and sas_nodes:

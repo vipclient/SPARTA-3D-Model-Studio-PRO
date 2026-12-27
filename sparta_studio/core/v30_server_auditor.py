@@ -89,7 +89,7 @@ def audit_cs16_server_dir(cstrike_dir: str | Path, max_files_per_kind: int = 400
                     "path": str(mp),
                     "rel": rel,
                     "fixable": False,
-                    "message": f"Много полигонов ({tris} tris) — возможны просадки FPS у игроков.",
+                    "message": f"Много полигонов ({tris}) — возможны просадки FPS у игроков.",
                 })
         except Exception as exc:
             findings.append({

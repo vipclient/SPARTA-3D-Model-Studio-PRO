@@ -21,7 +21,9 @@ from typing import Any
 import numpy as np
 from PIL import Image
 
-from sparta_studio.app_info import APP_VERSION, discover_tools
+from sparta_studio.theme import set_qss
+from sparta_studio.ui.kit import StudioDialog, set_button_text
+from sparta_studio.app_info import friendly_error, APP_VERSION, discover_tools
 from sparta_studio.core.mdl_v10 import MdlModel, parse_mdl
 from sparta_studio.core.v13_tools import find_reference_player_models, play_wav_async
 from sparta_studio.core.v16_tools import AMXX_ACCESS_FLAGS
@@ -416,7 +418,7 @@ class BoneRig3DCanvas(QWidget):
         self.update()
 
 
-class BoneRigPaintDialog(QDialog):
+class BoneRigPaintDialog(StudioDialog):
     """Feature #1: 3D Bone Rigging Paint + Connected-Island + L<->R Symmetry + Live Pose Test + T/A-pose."""
 
     mdlUpdated = Signal(str)
@@ -439,10 +441,7 @@ class BoneRigPaintDialog(QDialog):
 
         lay = QVBoxLayout(self)
         lay.setSpacing(7)
-        lay.addWidget(_step_banner(
-            "🦴 GoldSrc (CS 1.6) привязывает каждую вершину ровно к 1 кости. Выберите кость справа (подсветится жёлтым), "
-            "кликните ЛКМ по проблемному месту в 3D (режим «Сфера» или «Весь кусок целиком») и проверьте анимацией снизу!"
-        ))
+        lay.addWidget(_step_banner("В CS 1.6 каждая вершина привязана к одной кости. Выберите кость справа, она подсветится жёлтым, затем щёлкните проблемное место в 3D и проверьте анимацией внизу."))
 
         body = QHBoxLayout()
 
@@ -482,7 +481,7 @@ class BoneRigPaintDialog(QDialog):
 
         self.cbBrushMode = QComboBox()
         self.cbBrushMode.addItem("🖌 3D-Сфера (плавная кисть)", "sphere")
-        self.cbBrushMode.addItem("🧩 Весь кусок / остров целиком (1 клик!)", "island")
+        self.cbBrushMode.addItem("🧩 Весь кусок / остров целиком", "island")
         bf.addRow("Режим:", self.cbBrushMode)
 
         rad_row = QHBoxLayout()
@@ -513,6 +512,7 @@ class BoneRigPaintDialog(QDialog):
         bl.addWidget(self.edBoneSearch)
 
         self.listBones = QListWidget()
+        self.listBones.setProperty("emptyText", "В модели нет костей")
         self.listBones.currentItemChanged.connect(self._on_bone_selected)
         bl.addWidget(self.listBones, 1)
         right_col.addWidget(gb_bones, 1)
@@ -539,7 +539,7 @@ class BoneRigPaintDialog(QDialog):
 
         self.lblStats = QLabel("Готово к покраске костей.")
         self.lblStats.setWordWrap(True)
-        self.lblStats.setStyleSheet("color: #F0BA49; font-weight: 600;")
+        set_qss(self.lblStats, "color: #F0BA49; font-weight: 600;")
         right_col.addWidget(self.lblStats)
 
         act_row = QHBoxLayout()
@@ -653,10 +653,10 @@ class BoneRigPaintDialog(QDialog):
 
     def _toggle_play(self, checked: bool) -> None:
         if checked:
-            self.btnPlay.setText("⏸ Пауза")
+            set_button_text(self.btnPlay, "⏸ Пауза")
             self._play_timer.start(45)
         else:
-            self.btnPlay.setText("▶ Тест позы")
+            set_button_text(self.btnPlay, "▶ Тест позы")
             self._play_timer.stop()
 
     def _tick_pose_anim(self) -> None:
@@ -675,7 +675,7 @@ class BoneRigPaintDialog(QDialog):
         def _done(res: dict[str, Any]) -> None:
             self.mdlUpdated.emit(str(res["mdl_path"]))
             QMessageBox.information(
-                self, "Привязка костей сохранена!",
+                self, "Привязка костей сохранена",
                 f"Файл сохранён: {res['mdl_path']}\n"
                 f"Изменено привязок вершин: {res['rebound_verts']} из {res['total_verts']}\n"
                 f"Сохранено анимаций: {res['sequences_count']} | Хитбоксов: {res['hitboxes_count']}",
@@ -697,7 +697,7 @@ class BoneRigPaintDialog(QDialog):
 # 2. FEATURE #3: FastDL Manager + Incremental .bz2 Mirror + Live URL Probe
 # ===========================================================================
 
-class FastDlManagerDialog(QDialog):
+class FastDlManagerDialog(StudioDialog):
     """Feature #3: Incremental .bz2 FastDL Mirror + Linux Case Audit + Concurrent sv_downloadurl HTTP Probe."""
 
     def __init__(self, initial_cstrike: str | None = None, parent=None) -> None:
@@ -708,13 +708,10 @@ class FastDlManagerDialog(QDialog):
 
         lay = QVBoxLayout(self)
         lay.setSpacing(7)
-        lay.addWidget(_step_banner(
-            "🌐 Соберите чистое инкрементальное .bz2-зеркало FastDL (пережимаются только новые/изменённые файлы!), "
-            "найдите ошибки Linux-регистра и пробелы в именах, и проверьте живую отдачу вашего sv_downloadurl (200 OK / 404 / 503)!"
-        ))
+        lay.addWidget(_step_banner("Собирает зеркало .bz2 для FastDL (пережимаются только изменённые файлы), находит ошибки в именах для Linux и проверяет, как отдаёт файлы ваш sv_downloadurl."))
 
         self.tabs = QTabWidget()
-        self.tabs.setStyleSheet("QTabBar::tab { font-weight: normal; padding: 6px 14px; }")
+        set_qss(self.tabs, "QTabBar::tab { font-weight: normal; padding: 6px 14px; }")
 
         # --- Tab 1: Scan + Linux Audit + Incremental .bz2 Mirror ---
         t1 = QWidget()
@@ -762,10 +759,11 @@ class FastDlManagerDialog(QDialog):
         l1.addLayout(r_opts)
 
         self.lblScanSummary = QLabel("Выберите папку cstrike/ и нажмите «Просканировать».")
-        self.lblScanSummary.setStyleSheet("color: #F0BA49; font-weight: 600;")
+        set_qss(self.lblScanSummary, "color: #F0BA49; font-weight: 600;")
         l1.addWidget(self.lblScanSummary)
 
         self.tblFiles = QTableWidget(0, 4)
+        self.tblFiles.setProperty("emptyText", "Выберите папку cstrike/ и запустите проверку")
         self.tblFiles.setHorizontalHeaderLabels(["Путь в cstrike/", "Тип", "Размер (КБ)", "Аудит Linux / FastDL"])
         self.tblFiles.verticalHeader().setVisible(False)
         self.tblFiles.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
@@ -813,10 +811,11 @@ class FastDlManagerDialog(QDialog):
         l2.addWidget(self.txtProbePaths)
 
         self.lblProbeSummary = QLabel("Укажите URL вашего FastDL и список файлов для живой проверки HTTP HEAD/GET.")
-        self.lblProbeSummary.setStyleSheet("color: #F0BA49; font-weight: 600;")
+        set_qss(self.lblProbeSummary, "color: #F0BA49; font-weight: 600;")
         l2.addWidget(self.lblProbeSummary)
 
         self.tblProbe = QTableWidget(0, 5)
+        self.tblProbe.setProperty("emptyText", "Укажите адрес sv_downloadurl и запустите проверку")
         self.tblProbe.setHorizontalHeaderLabels(["Файл", "HTTP статус", "Формат", "Пинг (мс)", "Размер (КБ)"])
         self.tblProbe.verticalHeader().setVisible(False)
         self.tblProbe.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
@@ -886,7 +885,7 @@ class FastDlManagerDialog(QDialog):
 
         def _done(res: dict[str, Any]) -> None:
             QMessageBox.information(
-                self, "Зеркало FastDL готово!",
+                self, "Зеркало FastDL готово",
                 f"Папка: {res['out_dir']}\n"
                 f"Сжато новых/изменённых файлов: {res['compressed_now']}\n"
                 f"Пропущено без изменений (кэш): {res['skipped_unchanged']}\n"
@@ -945,7 +944,7 @@ class FastDlManagerDialog(QDialog):
 # 3. FEATURE #4: CS 1.6 First-Person Combat Simulator + 1-Click CS 1.6 Sandbox
 # ===========================================================================
 
-class CombatSimulatorDialog(QDialog):
+class CombatSimulatorDialog(StudioDialog):
     """Feature #4: Interactive CS 1.6 First-Person Combat Simulator (HUD + Fire/Recoil/Flash/WAV) + Safe cstrike_addon/ Test."""
 
     def __init__(self, mdl: MdlModel | None = None, parent=None) -> None:
@@ -966,10 +965,7 @@ class CombatSimulatorDialog(QDialog):
 
         lay = QVBoxLayout(self)
         lay.setSpacing(7)
-        lay.addWidget(_step_banner(
-            "🔫 Проверьте вид оружия от 1-го лица с оригинальным HUD CS 1.6, отдачей, дульной вспышкой и звуками event 5004 — "
-            "а затем в 1 клик запустите безопасный тест в настоящей CS 1.6 (через песочницу cstrike_addon/, оригинал не трогается)!"
-        ))
+        lay.addWidget(_step_banner("Показывает оружие от первого лица с HUD, отдачей, вспышкой и звуками. Затем его можно запустить в настоящей CS 1.6, оригинальные файлы игры не меняются."))
 
         top = QHBoxLayout()
         self.edMdl = QLineEdit(str(mdl.path) if mdl else "")
@@ -997,7 +993,7 @@ class CombatSimulatorDialog(QDialog):
 
         self.lblHudOverlay = QLabel()
         self.lblHudOverlay.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        self.lblHudOverlay.setStyleSheet("background: transparent;")
+        set_qss(self.lblHudOverlay, "background: transparent;")
         self.lblHudOverlay.setScaledContents(True)
 
         stage_grid.addWidget(self.glVp, 0, 0)
@@ -1065,14 +1061,14 @@ class CombatSimulatorDialog(QDialog):
             self.cbMap.addItem(m)
         cf.addRow("Карта теста:", self.cbMap)
 
-        lbl_safe = QLabel("🛡️ Копирует модель в безопасную папку cstrike_addon/ — оригинальные файлы Steam CS 1.6 не изменяются!")
+        lbl_safe = QLabel("Копирует модель в безопасную папку cstrike_addon/ — оригинальные файлы Steam CS 1.6 не изменяются.")
         lbl_safe.setWordWrap(True)
-        lbl_safe.setStyleSheet("color: #3BD484; font-size: 11px;")
+        set_qss(lbl_safe, "color: #3BD484; font-size: 11px;")
         cf.addRow(lbl_safe)
 
         bStageOnly = QPushButton("📦 Подготовить песочницу cstrike_addon/")
         bStageOnly.clicked.connect(lambda: self._run_cs16_sandbox(launch=False))
-        bLaunchCs = QPushButton("🚀 Запустить тест в CS 1.6 прямо сейчас!")
+        bLaunchCs = QPushButton("🚀 Запустить тест в CS 1.6 прямо сейчас")
         bLaunchCs.setProperty("accent", "ok")
         bLaunchCs.setMinimumHeight(38)
         bLaunchCs.clicked.connect(lambda: self._run_cs16_sandbox(launch=True))
@@ -1083,9 +1079,9 @@ class CombatSimulatorDialog(QDialog):
         cf.addRow(bCleanCs)
         right_col.addWidget(gb_cs)
 
-        self.lblCombatStatus = QLabel("Нажмите Space / «Выстрел», чтобы проверить отдачу, вспышку и звук!")
+        self.lblCombatStatus = QLabel("Нажмите Space / «Выстрел», чтобы проверить отдачу, вспышку и звук.")
         self.lblCombatStatus.setWordWrap(True)
-        self.lblCombatStatus.setStyleSheet("color: #F0BA49; font-weight: 600;")
+        set_qss(self.lblCombatStatus, "color: #F0BA49; font-weight: 600;")
         right_col.addWidget(self.lblCombatStatus)
         right_col.addStretch(1)
 
@@ -1171,7 +1167,7 @@ class CombatSimulatorDialog(QDialog):
         self._crosshair_spread = min(1.0, self._crosshair_spread + 0.42)
         self._flash_alpha = 1.0
         self._play_seq_and_sound(self.cbShootSeq.currentData(), ticks=14)
-        self.lblCombatStatus.setText(f"🔥 Выстрел! Патроны: {self._clip} / {self._bpammo}")
+        self.lblCombatStatus.setText(f"Выстрел. Патроны: {self._clip} / {self._bpammo}")
         self._refresh_hud()
 
     def _fire_burst(self) -> None:
@@ -1187,16 +1183,16 @@ class CombatSimulatorDialog(QDialog):
         if self._bpammo == 0 and self._clip == 0:
             self._clip, self._bpammo = 30, 90
         self._play_seq_and_sound(self.cbReloadSeq.currentData(), ticks=42)
-        self.lblCombatStatus.setText(f"🔄 Перезарядка завершена: {self._clip} / {self._bpammo}")
+        self.lblCombatStatus.setText(f"Перезарядка завершена: {self._clip} / {self._bpammo}")
         self._refresh_hud()
 
     def _do_draw(self) -> None:
         self._play_seq_and_sound(self.cbDrawSeq.currentData(), ticks=24)
-        self.lblCombatStatus.setText("🔪 Анимация доставания оружия (Draw)")
+        self.lblCombatStatus.setText("Анимация доставания оружия (Draw)")
 
     def _do_inspect(self) -> None:
         self._play_seq_and_sound(self.cbInspectSeq.currentData(), ticks=48)
-        self.lblCombatStatus.setText("✨ Анимация осмотра оружия (Inspect)")
+        self.lblCombatStatus.setText("Анимация осмотра оружия (Inspect)")
 
     def _toggle_left_hand(self, checked: bool) -> None:
         self.glVp.fpv_left_hand = bool(checked)
@@ -1262,16 +1258,16 @@ class CombatSimulatorDialog(QDialog):
                 f"Команда запуска CS 1.6:\n{cmd_s}"
             )
             if launch and res.get("launched"):
-                msg += "\n\n🚀 Half-Life / CS 1.6 запущена!"
-            QMessageBox.information(self, "Песочница CS 1.6 готова!", msg)
+                msg += "\n\nHalf-Life / CS 1.6 запущена."
+            QMessageBox.information(self, "Песочница CS 1.6 готова", msg)
         except Exception as exc:
-            QMessageBox.warning(self, "Тест в CS 1.6", str(exc))
+            QMessageBox.warning(self, "Тест в CS 1.6", friendly_error(exc))
 
     def _clean_cs16_sandbox(self) -> None:
         res = cleanup_cs16_test_sandbox()
         QMessageBox.information(
             self, "Очистка песочницы",
-            f"Удалено тестовых файлов: {res.get('removed', 0)}\nПапка cstrike_addon/ чиста!"
+            f"Удалено тестовых файлов: {res.get('removed', 0)}\nПапка cstrike_addon/ чиста."
         )
 
     def keyPressEvent(self, ev) -> None:
@@ -1307,7 +1303,7 @@ class CombatSimulatorDialog(QDialog):
 # 4. FEATURE #5: Hats / Wings / Masks Pack Builder (1..40 -> 1 precache slot)
 # ===========================================================================
 
-class HatsPackBuilderDialog(QDialog):
+class HatsPackBuilderDialog(StudioDialog):
     """Feature #5: Combine 1..40 hats/wings/masks into 1 single sparta_hats_pack.mdl + ReAPI /hats plugin + cstrike ZIP."""
 
     def __init__(self, parent=None) -> None:
@@ -1319,10 +1315,7 @@ class HatsPackBuilderDialog(QDialog):
 
         lay = QVBoxLayout(self)
         lay.setSpacing(7)
-        lay.addWidget(_step_banner(
-            "🎩 Объедините от 1 до 40 шапок, масок, крыльев и нимбов в ОДИН файл sparta_hats_pack.mdl (= 1 слот из лимита 512 precache!) "
-            "+ автоматически получите готовый ReAPI плагин меню /hats (.sma + .amxx) с поддержкой VIP-флага!"
-        ))
+        lay.addWidget(_step_banner("Объединяет до 40 шапок, масок и крыльев в один файл .mdl, то есть в один слот precache, и пишет плагин меню /hats с поддержкой VIP."))
 
         top_g = QGroupBox("1. Настройки пака и плагина /hats")
         tf = QGridLayout(top_g)
@@ -1332,7 +1325,7 @@ class HatsPackBuilderDialog(QDialog):
         self.edChatCmd.setMaximumWidth(110)
         self.cbVipFlag = QComboBox()
         for fk, flbl in AMXX_ACCESS_FLAGS:
-            self.cbVipFlag.addItem(f"{flbl} ({fk})", fk)
+            self.cbVipFlag.addItem(flbl, fk)
         idx_h = self.cbVipFlag.findData("ADMIN_LEVEL_H")
         if idx_h >= 0:
             self.cbVipFlag.setCurrentIndex(idx_h)
@@ -1389,6 +1382,7 @@ class HatsPackBuilderDialog(QDialog):
         lay.addLayout(tb_r)
 
         self.tblHats = QTableWidget(0, 7)
+        self.tblHats.setProperty("emptyText", "Добавьте модели шапок .mdl")
         self.tblHats.setHorizontalHeaderLabels(["#", "Название в /hats", "Файл", "Кость", "Сдвиг Z", "Масштаб", "Только VIP"])
         self.tblHats.verticalHeader().setVisible(False)
         hdr = self.tblHats.horizontalHeader()
@@ -1531,19 +1525,19 @@ class HatsPackBuilderDialog(QDialog):
         def _done(res: dict[str, Any]) -> None:
             saved_slots = max(0, int(res["hats_count"]) - 1)
             lines = [
-                f"✅ Пак шапок собран: {res['mdl_path']} ({res['mdl_size'] / 1024.0:.1f} КБ)",
-                f"🎯 Экономия precache: {res['hats_count']} аксессуаров → всего 1 слот (сэкономлено {saved_slots} слотов!)",
-                f"📜 Исходник ReAPI плагина: {res['sma_path']}",
+                f"Пак шапок собран: {res['mdl_path']} ({res['mdl_size'] / 1024.0:.1f} КБ)",
+                f"Экономия precache: {res['hats_count']} аксессуаров → всего 1 слот (сэкономлено {saved_slots} слотов!)",
+                f"Исходник ReAPI плагина: {res['sma_path']}",
             ]
             comp = res.get("compile") or {}
             if comp.get("ok"):
-                lines.append(f"⚙️ Скомпилировано amxxpc: {comp.get('amxx_path')} (0 ошибок!)")
+                lines.append(f"Скомпилировано amxxpc: {comp.get('amxx_path')} (0 ошибок!)")
             elif comp.get("log"):
-                lines.append(f"⚠️ Лог компилятора AMXX: {str(comp.get('log'))[:300]}")
+                lines.append(f"Лог компилятора AMXX: {str(comp.get('log'))[:300]}")
             if res.get("zip_path"):
-                lines.append(f"📦 Архив для сервера (cstrike/): {res['zip_path']}")
+                lines.append(f"Архив для сервера (cstrike/): {res['zip_path']}")
             self.txtLog.setPlainText("\n".join(lines))
-            QMessageBox.information(self, "Пак шапок готов!", "\n".join(lines))
+            QMessageBox.information(self, "Пак шапок готов", "\n".join(lines))
 
         _run_async_dlg(
             self, f"Сборка пака из {len(self._items)} аксессуаров + ReAPI /hats...",
@@ -1664,7 +1658,7 @@ class BeforeAfterSplitWidget(QWidget):
         self._dragging = False
 
 
-class TextureRemasterDialog(QDialog):
+class TextureRemasterDialog(StudioDialog):
     """Feature #6: HD Texture Remaster (128/256 -> 512px) with Before/After Slider & 6 Procedural Material Grains."""
 
     mdlUpdated = Signal(str)
@@ -1681,10 +1675,7 @@ class TextureRemasterDialog(QDialog):
 
         lay = QVBoxLayout(self)
         lay.setSpacing(7)
-        lay.addWidget(_step_banner(
-            "✨ Подтяните старые размытые текстуры CS 1.6 (128×128 / 256×256 → 512×512) без «мыла», с подавлением "
-            "квадратов старого сжатия и процедурной фактурой металла, карбона или ткани. Тяните золотую линию ◀▶ для сравнения!"
-        ))
+        lay.addWidget(_step_banner("Повышает чёткость старых текстур до 512×512, убирает следы сжатия и добавляет фактуру. Потяните золотую линию, чтобы сравнить."))
 
         body = QHBoxLayout()
 
@@ -1743,7 +1734,7 @@ class TextureRemasterDialog(QDialog):
 
         self.lblMetrics = QLabel("Расчёт превью...")
         self.lblMetrics.setWordWrap(True)
-        self.lblMetrics.setStyleSheet("color: #F0BA49; font-weight: 600;")
+        set_qss(self.lblMetrics, "color: #F0BA49; font-weight: 600;")
         right.addWidget(self.lblMetrics)
 
         bApplyOne = QPushButton("💾 Применить ремастер к этой текстуре → .mdl...")
@@ -1752,7 +1743,7 @@ class TextureRemasterDialog(QDialog):
         bApplyOne.clicked.connect(lambda: self._apply_to_mdl(all_textures=False))
         right.addWidget(bApplyOne)
 
-        bApplyAll = QPushButton("⚡ HD-Ремастер ВСЕХ текстур модели сразу → .mdl...")
+        bApplyAll = QPushButton("⚡ HD-Ремастер всех текстур модели сразу → .mdl...")
         bApplyAll.setProperty("accent", "ok")
         bApplyAll.setMinimumHeight(40)
         bApplyAll.clicked.connect(lambda: self._apply_to_mdl(all_textures=True))
@@ -1806,7 +1797,7 @@ class TextureRemasterDialog(QDialog):
         def _done(res: dict[str, Any]) -> None:
             self.mdlUpdated.emit(str(res["mdl_path"]))
             QMessageBox.information(
-                self, "HD-Ремастер готов!",
+                self, "HD-Ремастер готов",
                 f"Файл сохранён: {res['mdl_path']} ({res['mdl_size'] / 1024.0:.1f} КБ)\n"
                 f"Обновлено текстур: {res['remastered_count']} шт. (средний PSNR: {res['avg_psnr_db']:.1f} dB)",
             )
@@ -1832,7 +1823,7 @@ class TextureRemasterDialog(QDialog):
 # 6. FEATURE #8: Animation Donor Transplant + Visual Bone Pose Tweaker
 # ===========================================================================
 
-class AnimDonorTweakerDialog(QDialog):
+class AnimDonorTweakerDialog(StudioDialog):
     """Feature #8: Pure-Python GoldSrc RLE mstudioanim_t Bone Pose Tweaker + Cross-MDL Sequence Donor Transplant."""
 
     mdlUpdated = Signal(str)
@@ -1846,14 +1837,10 @@ class AnimDonorTweakerDialog(QDialog):
 
         lay = QVBoxLayout(self)
         lay.setSpacing(7)
-        lay.addWidget(_step_banner(
-            "🎬 Чистый бинарный RLE-кодировщик анимаций GoldSrc (без studiomdl.exe!): "
-            "подправьте высоту/поворот/отдачу оружия или добавьте плавное «дыхание» в idle — "
-            "либо перенесите готовые анимации (draw, reload, inspect, shoot + звуки 5004) с любой другой модели-донора!"
-        ))
+        lay.addWidget(_step_banner("Меняет положение и отдачу оружия, добавляет плавное движение в idle или переносит анимации с другой модели. studiomdl.exe не нужен."))
 
         self.tabs = QTabWidget()
-        self.tabs.setStyleSheet("QTabBar::tab { font-weight: normal; padding: 6px 14px; }")
+        set_qss(self.tabs, "QTabBar::tab { font-weight: normal; padding: 6px 14px; }")
 
         # --- Tab 1: Visual Sequence Bone Pose Tweaker ---
         t1 = QWidget()
@@ -1937,10 +1924,11 @@ class AnimDonorTweakerDialog(QDialog):
         l2.addLayout(r_dn)
 
         self.lblDonorCompat = QLabel("Откройте донорскую .mdl — программа автоматически сопоставит кости по именам и порядку.")
-        self.lblDonorCompat.setStyleSheet("color: #F0BA49; font-weight: 600;")
+        set_qss(self.lblDonorCompat, "color: #F0BA49; font-weight: 600;")
         l2.addWidget(self.lblDonorCompat)
 
         self.tblDonorSeqs = QTableWidget(0, 5)
+        self.tblDonorSeqs.setProperty("emptyText", "Выберите модель-донор")
         self.tblDonorSeqs.setHorizontalHeaderLabels(["Перенести", "Имя анимации", "Кадров", "FPS", "События (5004)"])
         self.tblDonorSeqs.verticalHeader().setVisible(False)
         self.tblDonorSeqs.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
@@ -1982,7 +1970,7 @@ class AnimDonorTweakerDialog(QDialog):
         def _done(res: dict[str, Any]) -> None:
             self.mdlUpdated.emit(str(res["mdl_path"]))
             QMessageBox.information(
-                self, "Анимация обновлена!",
+                self, "Анимация обновлена",
                 f"Файл сохранён: {res['mdl_path']} ({res['mdl_size'] / 1024.0:.1f} КБ)\n"
                 f"Анимация: {res['sequence_label']} ({res['num_frames']} кадров) | Кость: {res['bone_name']}\n"
                 f"Закодировано бинарно GoldSrc RLE (без перекомпиляции studiomdl!).",
@@ -2051,7 +2039,7 @@ class AnimDonorTweakerDialog(QDialog):
         def _done(res: dict[str, Any]) -> None:
             self.mdlUpdated.emit(str(res["mdl_path"]))
             QMessageBox.information(
-                self, "Анимации перенесены!",
+                self, "Анимации перенесены",
                 f"Файл сохранён: {res['mdl_path']}\n"
                 f"Заменено совпадающих анимаций: {res['replaced_count']} | Добавлено новых: {res['appended_count']}\n"
                 f"Всего анимаций в модели: {res['total_sequences']} | Сопоставлено костей: {res['matched_bones']}",
@@ -2072,7 +2060,7 @@ class AnimDonorTweakerDialog(QDialog):
 # 7. FEATURE #9: Community Presets Gallery (.s3dpreset) + GitHub Update Checker
 # ===========================================================================
 
-class PresetsAndUpdatesDialog(QDialog):
+class PresetsAndUpdatesDialog(StudioDialog):
     """Feature #9: Built-in 10 Community Presets (.s3dpreset JSON import/export) + GitHub Releases Update Checker."""
 
     presetLaunchRequested = Signal(dict)
@@ -2088,7 +2076,7 @@ class PresetsAndUpdatesDialog(QDialog):
         lay.setSpacing(7)
 
         self.tabs = QTabWidget()
-        self.tabs.setStyleSheet("QTabBar::tab { font-weight: normal; padding: 6px 14px; }")
+        set_qss(self.tabs, "QTabBar::tab { font-weight: normal; padding: 6px 14px; }")
 
         # --- Tab 1: Community Presets Gallery ---
         t1 = QWidget()
@@ -2109,6 +2097,7 @@ class PresetsAndUpdatesDialog(QDialog):
 
         split = QHBoxLayout()
         self.listPresets = QListWidget()
+        self.listPresets.setProperty("emptyText", "Ничего не найдено")
         self.listPresets.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.listPresets.setTextElideMode(Qt.TextElideMode.ElideRight)
         self.listPresets.currentItemChanged.connect(self._on_preset_selected)
@@ -2116,7 +2105,7 @@ class PresetsAndUpdatesDialog(QDialog):
 
         det_col = QVBoxLayout()
         self.lblPresetTitle = QLabel("Выберите пресет слева")
-        self.lblPresetTitle.setStyleSheet("font-size: 14px; font-weight: 700; color: #F0BA49;")
+        set_qss(self.lblPresetTitle, "font-size: 14px; font-weight: 700; color: #F0BA49;")
         self.lblPresetTitle.setWordWrap(True)
         self.lblPresetDesc = QLabel("")
         self.lblPresetDesc.setWordWrap(True)
@@ -2138,7 +2127,7 @@ class PresetsAndUpdatesDialog(QDialog):
         t2 = QWidget()
         l2 = QVBoxLayout(t2)
         l2.addWidget(_step_banner(
-            f"🔄 Установлена версия: SPARTA 3D Model Studio PRO v{APP_VERSION}  |  "
+            f"Установлена версия: SPARTA 3D Model Studio PRO v{APP_VERSION}  |  "
             "Репозиторий: github.com/vipclient/SPARTA-3D-Model-Studio-PRO"
         ))
 
@@ -2156,7 +2145,7 @@ class PresetsAndUpdatesDialog(QDialog):
 
         self.lblUpdateStatus = QLabel("Нажмите «Проверить обновления», чтобы узнать о свежем релизе (ничего не скачивается без вашего согласия).")
         self.lblUpdateStatus.setWordWrap(True)
-        self.lblUpdateStatus.setStyleSheet("color: #F0BA49; font-weight: 600; padding: 6px;")
+        set_qss(self.lblUpdateStatus, "color: #F0BA49; font-weight: 600; padding: 6px;")
         l2.addWidget(self.lblUpdateStatus)
 
         self.txtChangelog = QPlainTextEdit()
@@ -2208,7 +2197,7 @@ class PresetsAndUpdatesDialog(QDialog):
         if not out_p:
             return
         export_preset_file(pr, out_p)
-        QMessageBox.information(self, "Пресет экспортирован!", f"Файл сохранён:\n{out_p}")
+        QMessageBox.information(self, "Пресет экспортирован", f"Файл сохранён:\n{out_p}")
 
     def _import_preset(self) -> None:
         f, _ = QFileDialog.getOpenFileName(self, "Импортировать пресет (.s3dpreset)", "", "SPARTA Preset (*.s3dpreset *.json)")
@@ -2217,9 +2206,9 @@ class PresetsAndUpdatesDialog(QDialog):
         try:
             pr = import_preset_file(f)
             self._reload_presets()
-            QMessageBox.information(self, "Пресет импортирован!", f"Добавлен пресет «{pr.get('name')}» в вашу библиотеку!")
+            QMessageBox.information(self, "Пресет импортирован", f"Добавлен пресет «{pr.get('name')}» в вашу библиотеку.")
         except Exception as exc:
-            QMessageBox.warning(self, "Ошибка импорта", str(exc))
+            QMessageBox.warning(self, "Ошибка импорта", friendly_error(exc))
 
     def _launch_selected_preset(self) -> None:
         pr = self._current_preset()
@@ -2231,16 +2220,16 @@ class PresetsAndUpdatesDialog(QDialog):
     def _check_updates(self) -> None:
         def _done(res: dict[str, Any]) -> None:
             if not res.get("ok"):
-                self.lblUpdateStatus.setText(f"⚠️ Не удалось проверить GitHub: {res.get('error', 'нет сети')}")
+                self.lblUpdateStatus.setText(f"Не удалось проверить GitHub: {res.get('error', 'нет сети')}")
                 return
             self._latest_release_url = res.get("html_url") or self._latest_release_url
             if res.get("has_update"):
                 self.lblUpdateStatus.setText(
-                    f"🆕 Доступно обновление: {res['latest_tag']} (у вас v{res['current_version']})!"
+                    f"Доступно обновление: {res['latest_tag']} (у вас v{res['current_version']})."
                 )
             else:
                 self.lblUpdateStatus.setText(
-                    f"✅ У вас установлена актуальная версия (v{res['current_version']}, последний релиз GitHub: {res['latest_tag']})."
+                    f"У вас установлена актуальная версия (v{res['current_version']}, последний релиз GitHub: {res['latest_tag']})."
                 )
             lines = [f"Релиз: {res.get('title', res.get('latest_tag'))}", f"Дата: {res.get('published_at', '')}", ""]
             if res.get("assets"):

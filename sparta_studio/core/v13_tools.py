@@ -171,7 +171,7 @@ def bake_accessory_on_player_bone(
 
     comp = compile_qc(qc_p, cwd=bdir, extra_tex_flags=out_flags)
     if not comp["ok"] or not comp["mdl_path"]:
-        raise RuntimeError(f"Ошибка компиляции аксессуара:\n{comp['hint']}\n{comp['log'][-1200:]}")
+        raise RuntimeError(f"Ошибка компиляции аксессуара:\n{comp['hint']}")
     shutil.copy2(comp["mdl_path"], out_t)
     return {
         "mdl_path": str(out_t),
@@ -340,87 +340,10 @@ def replace_sequence_events_in_mdl(
     Replace all events in sequence #seq_index of a GoldSrc MDL with `events`
     (each item: {"event": int, "frame": int, "options": str}), preserving animations & textures.
     """
-    src = Path(mdl_path).resolve()
-    work = Path(work_dir).resolve()
-    out_t = Path(out_mdl_path).resolve()
-    out_t.parent.mkdir(parents=True, exist_ok=True)
+    from sparta_studio.core.mdl_binary_edit import edit_sequence_binary
 
-    dec = decompile_mdl(src, work / "ev_dec")
-    qc_p: Path = dec["qc_path"]
-    raw_qc = qc_p.read_text(encoding="latin-1", errors="replace")
-    t_flags = extract_texrendermode_flags(raw_qc)
-
-    lines = raw_qc.splitlines()
-    seq_ranges: list[tuple[int, int]] = []
-    i = 0
-    while i < len(lines):
-        if lines[i].strip().lower().startswith("$sequence"):
-            s0 = i
-            depth = lines[i].count("{") - lines[i].count("}")
-            i += 1
-            if depth > 0:
-                while i < len(lines) and depth > 0:
-                    depth += lines[i].count("{") - lines[i].count("}")
-                    i += 1
-            elif i < len(lines) and lines[i].strip().startswith("{"):
-                depth = 0
-                while i < len(lines):
-                    depth += lines[i].count("{") - lines[i].count("}")
-                    i += 1
-                    if depth <= 0:
-                        break
-            seq_ranges.append((s0, i))
-        else:
-            i += 1
-
-    if not (0 <= seq_index < len(seq_ranges)):
-        raise IndexError(f"Анимация #{seq_index} не найдена в QC (всего {len(seq_ranges)}).")
-
-    s0, s1 = seq_ranges[seq_index]
-    block_lines = lines[s0:s1]
-
-    # Strip existing { event ... } clauses from the sequence block cleanly
-    cleaned_block: list[str] = []
-    for bl in block_lines:
-        stripped = re.sub(r'\{\s*event\s+[^}]*\}', "", bl, flags=re.IGNORECASE).rstrip()
-        if stripped.strip() or bl.strip() in ("{", "}"):
-            cleaned_block.append(stripped)
-
-    ev_lines = []
-    for ev in events:
-        ev_id = int(ev.get("event", 5004))
-        ev_fr = max(0, int(ev.get("frame", 0)))
-        ev_opt = str(ev.get("options", "")).replace('"', "").strip()
-        ev_lines.append(f'\t{{ event {ev_id} {ev_fr} "{ev_opt}" }}')
-
-    # Ensure block has braces { ... } if we are inserting events
-    block_text = "\n".join(cleaned_block)
-    if ev_lines:
-        if "{" in block_text and "}" in block_text:
-            r_idx = block_text.rfind("}")
-            block_text = block_text[:r_idx].rstrip() + "\n" + "\n".join(ev_lines) + "\n" + block_text[r_idx:]
-        else:
-            block_text = block_text.rstrip() + " {\n" + "\n".join(ev_lines) + "\n}"
-
-    new_lines = lines[:s0] + block_text.splitlines() + lines[s1:]
-    qc_p.write_bytes(
-        sanitize_qc_for_goldsrc("\n".join(new_lines), modelname=out_t.name)
-        .replace("\r\n", "\n")
-        .encode("latin-1", errors="replace")
-    )
-
-    # Do NOT pass fallback_base_mdl here: Stage-2 transplant preserves old sequences/events from src!
-    comp = compile_qc(qc_p, cwd=dec["out_dir"], extra_tex_flags=t_flags, fallback_base_mdl=None)
-    if not comp["ok"] or not comp["mdl_path"]:
-        raise RuntimeError(f"Ошибка компиляции событий анимации:\n{comp['hint']}\n{comp['log'][-1200:]}")
-    shutil.copy2(comp["mdl_path"], out_t)
-    return {
-        "mdl_path": str(out_t),
-        "mdl_size": out_t.stat().st_size,
-        "seq_index": seq_index,
-        "event_count": len(events),
-        "validation": comp["validation"],
-    }
+    res = edit_sequence_binary(mdl_path, out_mdl_path, seq_index, events=events)
+    return {**res, "seq_index": seq_index, "event_count": len(events)}
 
 
 # ---------------------------------------------------------------------------
@@ -539,7 +462,7 @@ def bake_viewmodel_origin_and_mirror(
         # Fallback with base_mdl only if direct compile failed (e.g. 111-seq player)
         comp = compile_qc(qc_p, cwd=dec["out_dir"], extra_tex_flags=t_flags, fallback_base_mdl=src)
     if not comp["ok"] or not comp["mdl_path"]:
-        raise RuntimeError(f"Ошибка перекомпиляции v_-модели:\n{comp['hint']}\n{comp['log'][-1200:]}")
+        raise RuntimeError(f"Ошибка перекомпиляции v_-модели:\n{comp['hint']}")
     shutil.copy2(comp["mdl_path"], out_t)
     return {
         "mdl_path": str(out_t),

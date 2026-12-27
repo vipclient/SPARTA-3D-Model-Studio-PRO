@@ -17,6 +17,10 @@
 | **lxml** | 6.2.0 | BSD-3-Clause | XML-парсинг для COLLADA (зависимость `pycollada`) |
 | **imageio** | 2.38.2 | BSD-2-Clause | Экспорт 360° анимированных GIF в Render Studio |
 | **psutil** | 7.2.2 | BSD-3-Clause | Отображение потребления RAM и мониторинг ресурсов |
+| **Paramiko** | 3.5.1 | LGPL-2.1 | Отправка файлов на сервер по SFTP |
+| **cryptography** | 42.0.8 | Apache-2.0 / BSD-3-Clause | Шифрование соединения (зависимость `paramiko`) |
+| **bcrypt**, **PyNaCl** | 4.0.1, 1.5.0 | Apache-2.0 | Ключи SSH (зависимости `paramiko`) |
+| **cffi** | 1.17.1 | MIT License | Связь с библиотеками на C (зависимость `cryptography`) |
 | **PyInstaller** | 6.22.3 | GPLv2 with Bootloader Exception | Сборка автономного Release x64 `.exe` и установщика |
 
 ---

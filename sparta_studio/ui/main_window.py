@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import math
 import os
+import re
 import shutil
 import subprocess
-import textwrap
 import time
 import traceback
 import uuid
@@ -68,6 +68,7 @@ QVBoxLayout = QtWidgets.QVBoxLayout
 QWidget = QtWidgets.QWidget
 
 from sparta_studio.app_info import (
+    friendly_error,
     APP_NAME,
     APP_VERSION,
     COMPATIBILITY_PROFILES,
@@ -182,9 +183,9 @@ from sparta_studio.core.v31_overlay_mesh import (
     remove_mdl_mesh_layer_binary,
 )
 from sparta_studio.i18n import get_language, set_language, tr
-from sparta_studio.theme import get_stylesheet
+from sparta_studio.theme import apply_theme, set_qss, sync_title_bar, token
+from sparta_studio.ui.catalog import BY_KEY, CATEGORIES, CATEGORY_ACCENT, commands_in
 from sparta_studio.ui.dialogs import (
-    QUICK_START_CATEGORIES,
     AmxxPluginGenDialog,
     BatchProcessorDialog,
     HitboxFairplayDialog,
@@ -207,7 +208,9 @@ from sparta_studio.ui.dialogs import (
     WeaponSkinGeneratorDialog,
 )
 from sparta_studio.ui.gl_viewport import MAP_LIGHTING_PRESETS, GoldSrcGLViewport, RayHit
-from sparta_studio.ui.icons import QUICK_ACTION_ICONS, get_icon, make_brand_badge_pixmap, make_color_dot_icon
+from sparta_studio.ui.home import HomePage
+from sparta_studio.ui.icons import get_icon, make_color_dot_icon, tint_for_primary
+from sparta_studio.ui.kit import AdaptiveRow, ColorButton, CommandPalette, DockHeader, EmptyHint, NavRail, ToolGrid, WrapRow, polish, split_emoji
 from sparta_studio.ui.v30_dialogs import (
     AddExternalMeshLayerDialog,
     BspStudioDialog,
@@ -243,6 +246,10 @@ from sparta_studio.ui.v37_dialogs import (
     ServerFpsProfilerDialog,
     SkinReadabilityDialog,
 )
+from sparta_studio.ui.v37_hud_weaponlist_dialogs import (
+    HudMessageDesignerDialog,
+    WeaponListEditorDialog,
+)
 from sparta_studio.ui.worker import StudioWorker
 
 
@@ -253,6 +260,45 @@ def _make_qpixmap_from_rgba(rgba: np.ndarray, size: int = 36) -> QPixmap:
     return QPixmap.fromImage(qimg).scaled(size, size, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
 
 
+LEFT_WIDTH, RIGHT_WIDTH = 288, 452
+TAB_TASKS = 10
+SIMPLE_TABS = {10, 11, 3, 4, 2, 0}
+TOOL_TAB_ORDER = (10, 11, 3, 4, 2, 0, 1, 5, 6, 7, 8, 9)
+# index: rail caption, icon, tooltip
+TOOL_TABS = {
+    0: ("Полигоны", "poly", "Уменьшить количество полигонов"),
+    1: ("Слияние", "merge", "Объединить несколько скинов в один .mdl"),
+    2: ("Цвет", "palette", "Перекрасить скин: T, CT, VIP и свои цвета"),
+    3: ("Текст", "text", "Надпись или логотип на модели"),
+    4: ("Кисть", "brush", "Рисовать по текстуре прямо в 3D"),
+    5: ("Геометрия", "ruler", "Сдвиг, поворот, масштаб и топология"),
+    6: ("Скелет", "bones", "Кости, хитбоксы и точки крепления"),
+    7: ("Примерка", "user", "Аксессуары на игроке, вид от первого лица, руки"),
+    8: ("Проверка", "auditor", "Проверить модель для CS 1.6"),
+    9: ("QC", "code", "Декомпиляция, правка QC и сборка"),
+    10: ("Задачи", "home", "Все инструменты и поиск"),
+    11: ("Слои", "layers", "Свечение, грим и 3D-меши поверх модели"),
+}
+TOOL_TITLES = {
+    0: "Уменьшить полигоны", 1: "Объединить модели", 2: "Перекрасить скин", 3: "Текст и логотип", 4: "Кисть и текстуры", 5: "Геометрия",
+    6: "Кости, хитбоксы и аттачи", 7: "Примерка и вид из глаз", 8: "Проверка модели", 9: "Декомпиляция и QC", 10: "Что сделать?", 11: "Слои и свечение",
+}
+TOOL_HINTS = {
+    0: "Задайте предел сжатия и запустите. Лицо, руки, UV-швы и кости защищены.",
+    1: "Выберите базовую модель, добавьте скины и объедините их в один файл.",
+    2: "Нажмите готовый цвет. Тени, складки и лицо сохраняются.",
+    3: "Выберите место или кликните по модели, затем настройте надпись.",
+    4: "Включите рисование и водите левой кнопкой по модели.",
+    5: "Изменения видны сразу, в файл попадают после «Применить».",
+    6: "Точная правка для CS 1.6. Хитбокс можно выбрать мышью: Ctrl и клик.",
+    7: "Проверьте шапку на игроке и оружие от первого лица.",
+    8: "Ограничения движка, текстуры, кости и анимации.",
+    9: "Разберите модель, измените QC и соберите её обратно.",
+    10: "Выберите задачу или найдите её по слову.",
+    11: "Рисунок лежит поверх модели, исходные текстуры не меняются.",
+}
+
+
 class SpartaMainWindow(QMainWindow):
     def __init__(self, initial_file: str | None = None) -> None:
         super().__init__()
@@ -260,7 +306,11 @@ class SpartaMainWindow(QMainWindow):
         self.resize(1280, 760)
 
         self.settings = QSettings("SPARTA", "SPARTA_3D_Model_Studio_PRO")
-        self.theme_name = str(self.settings.value("theme", "dark"))
+        self.theme_name = "light" if str(self.settings.value("theme", "dark")) == "light" else "dark"
+        self._panels = {n: str(self.settings.value(f"panel_{n}", "1")) != "0" for n in ("left", "right", "bottom")}
+        self._focus_vp = False
+        recent = self.settings.value("recent_commands") or []
+        self._recent_commands: list[str] = [recent] if isinstance(recent, str) else [str(k) for k in recent]
         self.ui_mode = str(self.settings.value("ui_mode", "simple"))
         if self.ui_mode not in ("simple", "pro"):
             self.ui_mode = "simple"
@@ -366,123 +416,6 @@ class SpartaMainWindow(QMainWindow):
     # Build UI Layout (Section 23)
     # ------------------------------------------------------------------
 
-    def _build_welcome_hero(self) -> QWidget:
-        """Sleek Obsidian Welcome Hero shown before any 3D model is loaded (auto-hides on open)."""
-        hero = QFrame()
-        hero.setProperty("panel", "hero")
-        outer = QVBoxLayout(hero)
-        outer.setContentsMargins(24, 18, 24, 18)
-        outer.addStretch(1)
-
-        container = QWidget()
-        container.setObjectName("HeroInner")
-        container.setMaximumWidth(660)
-        container.setStyleSheet("#HeroInner { background: transparent; }")
-        cl = QVBoxLayout(container)
-        cl.setSpacing(14)
-        cl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-
-        # Brand emblem + title
-        emblem = QLabel()
-        emblem.setPixmap(make_brand_badge_pixmap(54))
-        emblem.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        emblem.setStyleSheet("background: transparent;")
-        cl.addWidget(emblem)
-
-        lbl_brand = QLabel(f"SPARTA 3D Model Studio  <span style='color:#F0BA49;'>PRO</span>")
-        lbl_brand.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        lbl_brand.setStyleSheet("font-size: 21px; font-weight: 700; color: #F5F8FD; background: transparent;")
-        cl.addWidget(lbl_brand)
-
-        lbl_sub = QLabel("Простой и профессиональный 3D-комбайн для CS 1.6 — модели, слои свечения, спрайты, карты и звуки")
-        lbl_sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        lbl_sub.setWordWrap(True)
-        lbl_sub.setStyleSheet("color: #8EA1BC; font-size: 12px; background: transparent;")
-        cl.addWidget(lbl_sub)
-
-        # Dashed Drop-Zone Card
-        dz = QFrame()
-        dz.setProperty("panel", "dropzone")
-        dzl = QVBoxLayout(dz)
-        dzl.setContentsMargins(20, 18, 20, 18)
-        dzl.setSpacing(10)
-
-        lbl_drop = QLabel("Перетащите файл прямо в окно")
-        lbl_drop.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        lbl_drop.setStyleSheet("font-size: 14px; font-weight: 700; color: #E8F0FA; background: transparent;")
-        dzl.addWidget(lbl_drop)
-
-        lbl_fmts = QLabel(".mdl   ·   .spr   ·   .bsp   ·   .mp3 / .wav   ·   .wad   ·   .glb / .obj / .fbx")
-        lbl_fmts.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        lbl_fmts.setStyleSheet("color: #7D91AE; font-size: 11px; letter-spacing: 0.4px; background: transparent;")
-        dzl.addWidget(lbl_fmts)
-
-        cta_row = QHBoxLayout()
-        cta_row.setSpacing(8)
-        cta_row.addStretch(1)
-        bOpen = QPushButton("  Открыть файл...")
-        bOpen.setIcon(get_icon("open", "#FFFFFF", 16, "#FFF2C2"))
-        bOpen.setProperty("accent", "sparta")
-        bOpen.setMinimumHeight(36)
-        bOpen.setMinimumWidth(165)
-        bOpen.setCursor(Qt.CursorShape.PointingHandCursor)
-        bOpen.clicked.connect(self._dlg_open_file)
-
-        bDemoPl = QPushButton(" Пример: Игрок")
-        bDemoPl.setIcon(get_icon("kitbash", "#D4E1F4", 15, "#F0BA49"))
-        bDemoPl.setMinimumHeight(36)
-        bDemoPl.setToolTip("Быстро открыть стандартную модель игрока CS 1.6 (sas.mdl) для пробы")
-        bDemoPl.setCursor(Qt.CursorShape.PointingHandCursor)
-        bDemoPl.clicked.connect(lambda: self._open_sample_model("player"))
-
-        bDemoWpn = QPushButton(" Пример: Оружие")
-        bDemoWpn.setIcon(get_icon("weapon", "#D4E1F4", 15, "#39D2F7"))
-        bDemoWpn.setMinimumHeight(36)
-        bDemoWpn.setToolTip("Быстро открыть модель оружия CS 1.6 (v_ak47.mdl) для пробы")
-        bDemoWpn.setCursor(Qt.CursorShape.PointingHandCursor)
-        bDemoWpn.clicked.connect(lambda: self._open_sample_model("weapon"))
-
-        cta_row.addWidget(bOpen)
-        cta_row.addWidget(bDemoPl)
-        cta_row.addWidget(bDemoWpn)
-        cta_row.addStretch(1)
-        dzl.addLayout(cta_row)
-        cl.addWidget(dz)
-
-        # 4 Primary Studio Quick-Launch Cards
-        qgrid = QGridLayout()
-        qgrid.setSpacing(10)
-        quick_tiles = [
-            ("overlay_meshes", "layers", "#39D2F7", "Слои, Грим и Свечение", "Плазма Fullbright и грим поверх .mdl"),
-            ("sprite_studio", "sprites", "#3BD484", "Студия спрайтов (.spr)", "Карты, 360°, сетки, видео, прицелы"),
-            ("bsp_studio", "maps", "#5DA6FF", "3D-Карты (.bsp)", "Реклама на стенах и замена щитов"),
-            ("server_auditor", "auditor", "#F2B63D", "Звуки и Ревизор cstrike/", "MP3→WAV и авто-починка сервера"),
-        ]
-        for ti, (akey, ic_nm, ic_col, head, sub_t) in enumerate(quick_tiles):
-            bt = QPushButton(f" {head}\n {sub_t}")
-            bt.setIcon(get_icon(ic_nm, "#E4EEF9", 21, ic_col))
-            bt.setIconSize(QSize(22, 22))
-            bt.setMinimumHeight(64)
-            bt.setMinimumWidth(295)
-            bt.setCursor(Qt.CursorShape.PointingHandCursor)
-            bt.setStyleSheet(
-                f"QPushButton {{ text-align: left; padding: 8px 11px; font-size: 11px; "
-                f"background: #131A26; border: 1px solid #222F44; border-left: 3px solid {ic_col}; "
-                f"border-radius: 9px; color: #E6EFFA; }} "
-                f"QPushButton:hover {{ background: #1B2537; border-color: {ic_col}; color: #FFFFFF; }}"
-            )
-            bt.clicked.connect(lambda _=False, k=akey: self._handle_quick_action(k))
-            qgrid.addWidget(bt, ti // 2, ti % 2)
-        cl.addLayout(qgrid)
-
-        row_c = QHBoxLayout()
-        row_c.addStretch(1)
-        row_c.addWidget(container)
-        row_c.addStretch(1)
-        outer.addLayout(row_c)
-        outer.addStretch(1)
-        return hero
-
     def _open_sample_model(self, kind: str = "player") -> None:
         tools = discover_tools()
         cs_models = Path(tools["cs16_models"]) if tools.get("cs16_models") else None
@@ -500,101 +433,152 @@ class SpartaMainWindow(QMainWindow):
             if cand.is_file():
                 self.open_any_file(str(cand))
                 return
+        self._say("CS 1.6 на этом компьютере не найдена. Выберите модель вручную.")
         self._dlg_open_file()
 
     def _build_ui(self) -> None:
         self.setWindowTitle(tr("app_title"))
         self.setWindowIcon(get_icon("brand_shield", "#FFF4D6", 32, "#F0BA49"))
+        # Side panels take the full height, the timeline stays under the 3D view
+        self.setCorner(Qt.Corner.BottomLeftCorner, Qt.DockWidgetArea.LeftDockWidgetArea)
+        self.setCorner(Qt.Corner.BottomRightCorner, Qt.DockWidgetArea.RightDockWidgetArea)
 
-        # Central Workspace Stack: Page 0 = Welcome Hero (empty state), Page 1 = Active 3D Studio Viewport
+        self.status = QStatusBar()
+        self.setStatusBar(self.status)
+        self.lblVpHud = QLabel("")
+        self.status.addPermanentWidget(self.lblVpHud)
+
+        # Page 0 - home screen, page 1 - 3D workspace
         self.centerStack = QStackedWidget()
-        self._welcomeWidget = self._build_welcome_hero()
-        self.centerStack.addWidget(self._welcomeWidget)
+        self._homePage = HomePage()
+        self._homePage.openRequested.connect(self._dlg_open_file)
+        self._homePage.sampleRequested.connect(self._open_sample_model)
+        self._homePage.fileChosen.connect(self._open_recent)
+        self._homePage.commandChosen.connect(self._run_command)
+        self.centerStack.addWidget(self._homePage)
+        self.centerStack.addWidget(self._build_workspace())
+        self.setCentralWidget(self.centerStack)
 
+        self._build_menus_and_toolbar()
+        self._build_left_dock()
+        self._build_right_dock()
+        self._build_bottom_dock()
+        # One main action per panel, so every tool panel is polished on its own
+        for panel in (self._homePage, self.leftDock, self.bottomDock, *(self.rightTabs.widget(i) for i in range(self.rightTabs.count()))):
+            polish(panel)
+        for view, text in (
+            (self.listMerge, "Добавьте скины .mdl, которые нужно объединить"),
+            (self.listOvlLayers, "Слоёв пока нет. Выберите тип слоя выше"),
+            (self.listBakedMeshes, "Дополнительных мешей в файле нет"),
+            (self.listTextures, "Текстуры появятся после открытия модели"),
+            (self.listPlacedDecals, "Надписей пока нет"),
+        ):
+            EmptyHint(view, text)
+        self._refresh_recent()
+        if self._panels["left"] and self._panels["right"]:
+            self._show_side_panel("right")
+        self._sync_shell()
+
+    @staticmethod
+    def _toggle_button(text: str, icon: str, tip: str) -> QToolButton:
+        b = QToolButton()
+        b.setText(text)
+        b.setIcon(get_icon(icon, size=16))
+        b.setCheckable(True)
+        b.setToolTip(tip)
+        b.setCursor(Qt.CursorShape.PointingHandCursor)
+        b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        return b
+
+    def _build_workspace(self) -> QWidget:
         center = QWidget()
         c_lay = QVBoxLayout(center)
         c_lay.setContentsMargins(0, 0, 0, 0)
         c_lay.setSpacing(0)
 
-        # Top sleek viewport control strip
-        vp_strip = QFrame()
-        vp_strip.setProperty("panel", "strip")
-        vp_bar1 = QHBoxLayout(vp_strip)
-        vp_bar1.setContentsMargins(8, 4, 8, 4)
-        vp_bar1.setSpacing(7)
+        self.viewport = GoldSrcGLViewport(self)
+        self.viewport.setMinimumSize(320, 220)
+
+        # --- Display strip above the 3D view ---
+        self._vp_strip = AdaptiveRow("strip")
         self.cbViewMode = QComboBox()
-        for k, lbl in [("textured", "Текстуры"), ("shaded_wire", "Текс+Сетка"), ("wire", "Wireframe"), ("normals", "Нормали"), ("clay", "Глина")]:
+        self.cbViewMode.setToolTip("Как показывать модель")
+        for k, lbl in [("textured", "Текстуры"), ("shaded_wire", "Текстуры и сетка"), ("wire", "Сетка"), ("normals", "Нормали"), ("clay", "Глина")]:
             self.cbViewMode.addItem(lbl, k)
         self.cbViewMode.currentIndexChanged.connect(self._on_view_mode_changed)
 
         self.cbInteract = QComboBox()
+        self.cbInteract.setToolTip("Что делает левая кнопка мыши в 3D-окне")
         for k, lbl in [
-            ("orbit", "Камера (Orbit)"),
-            ("pick", "Выбор мышью"),
-            ("overlay_paint", "Рисовать слоем (Грим/Свет)"),
-            ("overlay_pick_color", "Выделить цвет в слой"),
-            ("paint", "3D Кисть (база)"),
-            ("place_decal", "Клик: Текст/Лого"),
-            ("place_att", "Клик: Аттач"),
+            ("orbit", "Вращать камеру"),
+            ("pick", "Выбирать мышью"),
+            ("overlay_paint", "Рисовать по слою"),
+            ("overlay_pick_color", "Выделять по цвету"),
+            ("paint", "Рисовать по текстуре"),
+            ("place_decal", "Ставить надпись"),
+            ("place_att", "Ставить аттач"),
         ]:
             self.cbInteract.addItem(lbl, k)
         self.cbInteract.currentIndexChanged.connect(lambda: setattr(self.viewport, "interaction_mode", self.cbInteract.currentData()))
+        for cb in (self.cbViewMode, self.cbInteract):
+            cb.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            cb.setMinimumContentsLength(13)
+        self._vp_strip.row.addWidget(self.cbViewMode)
+        self._vp_strip.add_optional(self.cbInteract)
+        self._vp_strip.row.addSpacing(6)
 
-        self.chkGrid = QCheckBox("Пол"); self.chkGrid.setChecked(True); self.chkGrid.toggled.connect(lambda v: self._set_vp("show_grid", v))
-        self.chkBones = QCheckBox("Кости"); self.chkBones.toggled.connect(lambda v: self._set_vp("show_bones", v))
-        self.chkHitboxes = QCheckBox("Хитбоксы"); self.chkHitboxes.toggled.connect(lambda v: self._set_vp("show_hitboxes", v))
-        self.chkAttach = QCheckBox("Аттачи"); self.chkAttach.toggled.connect(lambda v: self._set_vp("show_attachments", v))
-        for w in (self.cbViewMode, self.cbInteract, self.chkGrid, self.chkBones, self.chkHitboxes, self.chkAttach):
-            vp_bar1.addWidget(w)
-        vp_bar1.addStretch(1)
+        self.chkGrid = self._toggle_button("Пол", "floor", "Показать сетку пола")
+        self.chkBones = self._toggle_button("Кости", "bones", "Показать скелет")
+        self.chkHitboxes = self._toggle_button("Хитбоксы", "hitbox", "Показать хитбоксы")
+        self.chkAttach = self._toggle_button("Аттачи", "pin", "Показать точки крепления")
+        for b, attr in ((self.chkGrid, "show_grid"), (self.chkBones, "show_bones"), (self.chkHitboxes, "show_hitboxes"), (self.chkAttach, "show_attachments")):
+            b.toggled.connect(lambda v, a=attr: self._set_vp(a, v))
+            self._vp_strip.add_flex(b)
+        self.chkGrid.setChecked(True)
+        self._vp_strip.row.addStretch(1)
 
-        self.btnVpDarkTest = QPushButton("Тёмный тест")
-        self.btnVpDarkTest.setIcon(get_icon("moon", "#DCE7F7", 14, "#39D2F7"))
-        self.btnVpDarkTest.setCheckable(True)
-        self.btnVpDarkTest.setProperty("accent", "ghost")
-        self.btnVpDarkTest.setToolTip("Быстро погасить свет в 3D-окне и проверить свечение Fullbright / Additive слоёв")
+        self.btnVpDarkTest = self._toggle_button("Тест в темноте", "bulb", "Погасить свет и проверить свечение Fullbright и Additive")
         self.btnVpDarkTest.clicked.connect(lambda checked: self._set_dark_test_state(checked))
-        vp_bar1.addWidget(self.btnVpDarkTest)
+        self._vp_strip.add_flex(self.btnVpDarkTest)
 
-        bFs = QPushButton("")
-        bFs.setIcon(get_icon("expand", "#C6D4E8", 14, "#F0BA49"))
-        bFs.setProperty("accent", "ghost")
-        bFs.setFixedWidth(30)
-        bFs.setToolTip("Развернуть 3D-окно на всю область (F11)")
-        bFs.clicked.connect(self._toggle_fullscreen_vp)
-        vp_bar1.addWidget(bFs)
-        c_lay.addWidget(vp_strip)
+        more = QToolButton()
+        more.setText("Вид")
+        more.setIcon(get_icon("sliders", size=16))
+        more.setToolTip("Дополнительные настройки 3D-окна")
+        more.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        more.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self._viewMenu = QMenu(more)
 
-        self._vp_bar2_widget = QFrame()
-        self._vp_bar2_widget.setProperty("panel", "strip")
-        vp_bar2 = QHBoxLayout(self._vp_bar2_widget)
-        vp_bar2.setContentsMargins(8, 2, 8, 4)
-        vp_bar2.setSpacing(8)
-        self.chkVerts = QCheckBox("Вершины"); self.chkVerts.toggled.connect(lambda v: self._set_vp("show_vertices", v))
-        self.chkNormLines = QCheckBox("Вект.норм."); self.chkNormLines.toggled.connect(lambda v: self._set_vp("show_normal_lines", v))
-        self.chkGoldSrc = QCheckBox("GoldSrc"); self.chkGoldSrc.setToolTip("Имитация освещения и пиксельной фильтрации GoldSrc"); self.chkGoldSrc.toggled.connect(self._toggle_goldsrc_sim)
-        self.chkOrtho = QCheckBox("Орто"); self.chkOrtho.toggled.connect(lambda v: self._set_vp("ortho_mode", v))
-        self.chkFreeCam = QCheckBox("WASD"); self.chkFreeCam.toggled.connect(lambda v: self._set_vp("free_cam_mode", v))
-        self.chkRot = QCheckBox("Вращать"); self.chkRot.toggled.connect(lambda v: self._set_vp("auto_rotate", v))
-        for w in (self.chkVerts, self.chkNormLines, self.chkGoldSrc, self.chkOrtho, self.chkFreeCam, self.chkRot):
-            vp_bar2.addWidget(w)
-        vp_bar2.addStretch(1)
-        c_lay.addWidget(self._vp_bar2_widget)
+        def view_toggle(text: str, slot, tip: str = "") -> QAction:
+            a = QAction(text, self)
+            a.setCheckable(True)
+            a.setStatusTip(tip)
+            a.toggled.connect(slot)
+            self._viewMenu.addAction(a)
+            return a
 
-        # Slim refined contextual beginner tip ribbon
-        self.lblBeginnerGuide = QLabel(
-            "Перетащите .mdl / .spr / .bsp / .mp3 сюда или выберите задачу справа — всё работает в 1–2 клика."
-        )
-        self.lblBeginnerGuide.setWordWrap(True)
-        self.lblBeginnerGuide.setStyleSheet(
-            "background: #111826; border-bottom: 1px solid #1C2638; "
-            "border-left: 3px solid #E8AE38; padding: 5px 10px; color: #C2D2E8; font-size: 11px;"
-        )
-        c_lay.addWidget(self.lblBeginnerGuide)
+        self.chkVerts = view_toggle("Вершины", lambda v: self._set_vp("show_vertices", v))
+        self.chkNormLines = view_toggle("Векторы нормалей", lambda v: self._set_vp("show_normal_lines", v))
+        self.chkGoldSrc = view_toggle("Освещение как в игре (GoldSrc)", self._toggle_goldsrc_sim, "Свет и пиксельная фильтрация как в CS 1.6")
+        self._viewMenu.addSeparator()
+        self.chkOrtho = view_toggle("Без перспективы", lambda v: self._set_vp("ortho_mode", v))
+        self.chkFreeCam = view_toggle("Свободный полёт (WASD)", lambda v: self._set_vp("free_cam_mode", v))
+        self.chkRot = view_toggle("Вращать автоматически", lambda v: self._set_vp("auto_rotate", v))
+        self._viewMenu.addSeparator()
+        self._viewMenu.addAction(get_icon("palette", size=16), "Цвет фона...", self._pick_bg_color)
+        self._viewMenu.addAction(get_icon("sun", size=16), "Повернуть источник света", self._cycle_lighting)
+        more.setMenu(self._viewMenu)
+        self._vp_strip.add_flex(more)
 
-        # OpenGL Viewport
-        self.viewport = GoldSrcGLViewport(self)
-        self.viewport.setMinimumSize(320, 220)
+        fs = QToolButton()
+        fs.setIcon(get_icon("expand", size=16))
+        fs.setToolTip("Только 3D-окно, без панелей (F11)")
+        fs.setAccessibleName("Развернуть 3D-окно")
+        fs.clicked.connect(self._toggle_fullscreen_vp)
+        self._vp_strip.row.addWidget(fs)
+        c_lay.addWidget(self._vp_strip)
+
+        # --- 3D view ---
         self.viewport.statsUpdated.connect(self._on_vp_stats)
         self.viewport.surfacePicked.connect(self._on_surface_picked)
         self.viewport.paintStrokeAt.connect(self._on_paint_stroke)
@@ -606,58 +590,33 @@ class SpartaMainWindow(QMainWindow):
         self.viewport.hitboxPicked.connect(self._on_hitbox_picked_3d)
         c_lay.addWidget(self.viewport, 1)
 
-        # Bottom quiet studio camera & lighting strip
-        cam_strip = QFrame()
-        cam_strip.setProperty("panel", "camstrip")
-        cam_bar = QHBoxLayout(cam_strip)
-        cam_bar.setContentsMargins(8, 3, 8, 3)
-        cam_bar.setSpacing(3)
-        for code, lbl in [("reset", "Сброс"), ("fpv", "1-е лицо"), ("front", "Спереди"), ("back", "Сзади"), ("right", "Сбоку"), ("top", "Сверху")]:
-            b = QPushButton(lbl)
-            b.setProperty("accent", "ghost")
-            b.setToolTip(f"Камера: {lbl}" + (" (R)" if code == "reset" else ""))
+        # --- Camera strip below ---
+        cam = AdaptiveRow("camstrip")
+        cam.row.setSpacing(1)
+        for code, lbl, tip in [
+            ("reset", "Вся модель", "Показать модель целиком (R)"), ("fpv", "1-е лицо", "Как в игре, из глаз игрока"), ("front", "Спереди", "Вид спереди"),
+            ("back", "Сзади", "Вид сзади"), ("right", "Сбоку", "Вид сбоку"), ("top", "Сверху", "Вид сверху"),
+        ]:
+            b = QToolButton()
+            b.setText(lbl)
+            b.setToolTip(tip)
             b.clicked.connect(lambda _=False, c=code: self.viewport.set_camera_preset(c))
-            cam_bar.addWidget(b)
-        cam_bar.addStretch(1)
-        bBg = QPushButton("Фон")
-        bBg.setProperty("accent", "ghost")
-        bBg.clicked.connect(self._pick_bg_color)
-        cam_bar.addWidget(bBg)
-        bLight = QPushButton("Свет+")
-        bLight.setProperty("accent", "ghost")
-        bLight.clicked.connect(self._cycle_lighting)
-        cam_bar.addWidget(bLight)
+            if code in ("back", "top"):
+                cam.add_optional(b)
+            else:
+                cam.row.addWidget(b)
+        cam.row.addStretch(1)
         self.cbLightPreset = QComboBox()
         self.cbLightPreset.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.cbLightPreset.setMinimumContentsLength(10)
-        self.cbLightPreset.setMaximumWidth(165)
-        self.cbLightPreset.setToolTip("Симулятор реального освещения карт CS 1.6 (de_dust2 / de_inferno / тёмный тоннель / NVG)")
+        self.cbLightPreset.setMinimumContentsLength(14)
+        self.cbLightPreset.setToolTip("Освещение как на картах CS 1.6")
         for lk, lcfg in MAP_LIGHTING_PRESETS.items():
             self.cbLightPreset.addItem(lcfg["name_ru"], lk)
         self.cbLightPreset.currentIndexChanged.connect(lambda: self.viewport.set_map_lighting_preset(str(self.cbLightPreset.currentData() or "studio")))
-        cam_bar.addWidget(self.cbLightPreset)
-        c_lay.addWidget(cam_strip)
-
+        cam.add_optional(self.cbLightPreset)
+        c_lay.addWidget(cam)
         self._viewportContainer = center
-        self.centerStack.addWidget(self._viewportContainer)
-        self.centerStack.setCurrentIndex(0)
-        self.setCentralWidget(self.centerStack)
-
-        self._build_menus_and_toolbar()
-        self._build_left_dock()
-        self._build_right_dock()
-        self._build_bottom_dock()
-
-        self.status = QStatusBar()
-        self.setStatusBar(self.status)
-        self.lblVpHud = QLabel("FPS: --  ·  0 tris  ·  OpenGL")
-        self.lblVpHud.setStyleSheet("color: #DFB04F; font-weight: 600; padding-right: 8px;")
-        self.status.addPermanentWidget(self.lblVpHud)
-        self.status.showMessage("Готов. Перетащите .mdl / .spr / .bsp / .mp3 / .wav / .wad / .glb в окно или выберите задачу.")
-
-        # Set balanced initial dock sizes for 1280-1920px screens
-        self.resizeDocks([self.leftDock, self.rightDock], [268, 386], Qt.Orientation.Horizontal)
-        self.resizeDocks([self.bottomDock], [68], Qt.Orientation.Vertical)
+        return center
 
     def _set_vp(self, attr: str, val: Any) -> None:
         setattr(self.viewport, attr, val)
@@ -683,10 +642,100 @@ class SpartaMainWindow(QMainWindow):
         self.viewport.update()
 
     def _toggle_fullscreen_vp(self) -> None:
-        hide = self.leftDock.isVisible()
-        self.leftDock.setVisible(not hide)
-        self.rightDock.setVisible(not hide)
-        self.bottomDock.setVisible(not hide)
+        self._focus_vp = not self._focus_vp
+        self._sync_shell()
+
+    # ------------------------------------------------------------------
+    # Shell: which panels are visible, recent files, command palette
+    # ------------------------------------------------------------------
+
+    def _show_side_panel(self, name: str) -> None:
+        """Open a side panel. A small screen has room for one of them, so the other one closes."""
+        self._panels[name] = True
+        scr = self.screen() or QApplication.primaryScreen()
+        if scr is not None and scr.availableGeometry().width() < LEFT_WIDTH + RIGHT_WIDTH + 500:
+            self._panels["left" if name == "right" else "right"] = False
+
+    def _sync_shell(self) -> None:
+        """Panels follow the task: a clean home screen without a model, the full workspace with one."""
+        has_model = self.mdl is not None and self.centerStack.currentIndex() == 1
+        free = not self._focus_vp
+        docks = [
+            (self.leftDock, free and has_model and self._panels["left"]),
+            (self.bottomDock, free and has_model and self._panels["bottom"]),
+            (self.rightDock, free and self._panels["right"] and (has_model or self.rightTabs.currentIndex() != TAB_TASKS)),
+        ]
+        # Hide first: two side panels open even for a moment would widen the window on a small screen
+        for dock, on in sorted(docks, key=lambda d: d[1]):
+            dock.setVisible(on)
+        for name, act in self._panel_actions.items():
+            act.blockSignals(True)
+            act.setChecked(self._panels[name])
+            act.setEnabled(has_model or name == "right")
+            act.blockSignals(False)
+        for act in self._model_actions:
+            act.setEnabled(has_model)
+        self._refresh_undo_state()
+
+    def _refresh_undo_state(self) -> None:
+        self.actUndo.setEnabled(len(self.undo_stack) > 1)
+        self.actRedo.setEnabled(bool(self.redo_stack))
+
+    def _set_panel(self, name: str, on: bool) -> None:
+        self._panels[name] = bool(on)
+        if on and name != "bottom":
+            self._show_side_panel(name)
+        self._focus_vp = False
+        self.settings.setValue(f"panel_{name}", "1" if on else "0")
+        self._sync_shell()
+
+    def _on_tool_tab_changed(self, idx: int) -> None:
+        if idx != TAB_TASKS:
+            self._show_side_panel("right")
+            self._focus_vp = False
+        self.toolRail.set_visible_tabs(None if self.ui_mode == "pro" else SIMPLE_TABS | {idx})
+        self._sync_shell()
+        self._update_beginner_guide()
+
+    def _recent_files(self) -> list[str]:
+        raw = self.settings.value("recent_files") or []
+        items = [raw] if isinstance(raw, str) else list(raw)
+        return [str(p) for p in items if Path(str(p)).is_file()]
+
+    def _remember_file(self, path: Path) -> None:
+        p = str(Path(path).resolve())
+        items = [p] + [x for x in self._recent_files() if x.lower() != p.lower()]
+        self.settings.setValue("recent_files", items[:8])
+        self._refresh_recent()
+
+    def _refresh_recent(self) -> None:
+        items = self._recent_files()
+        self._homePage.set_recent(items)
+        self._recentMenu.clear()
+        for p in items:
+            a = self._recentMenu.addAction(Path(p).name)
+            a.setToolTip(p)
+            a.triggered.connect(lambda _=False, s=p: self._open_recent(s))
+        if not items:
+            self._recentMenu.addAction("Список пока пуст").setEnabled(False)
+
+    def _open_recent(self, path: str) -> None:
+        if Path(path).is_file():
+            self.open_any_file(path)
+        else:
+            self._refresh_recent()
+            self._say(f"Файл {Path(path).name} не найден: перемещён или удалён.")
+
+    def _open_palette_cmd(self) -> None:
+        extra = [
+            ("@open", "Открыть файл", "open", "Ctrl+O"), ("@save", "Сохранить модель", "save", "Ctrl+S"), ("@export", "Экспорт в другой формат", "export", "Ctrl+E"),
+            ("@primitive", "Создать 3D-примитив", "cube", "Ctrl+N"), ("@theme", "Сменить тему: тёмная или светлая", "sun", ""), ("@mode", "Простой или профессиональный режим", "sliders", ""),
+        ]
+        pal = CommandPalette(self._recent_commands, extra, self)
+        pal.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+        # Run after the popup is gone, otherwise a modal tool would open underneath it
+        pal.chosen.connect(lambda key: QTimer.singleShot(0, lambda: self._run_command(key)))
+        pal.open_over(self)
 
     # ------------------------------------------------------------------
     # Menus & Toolbar
@@ -694,199 +743,174 @@ class SpartaMainWindow(QMainWindow):
 
     def _build_menus_and_toolbar(self) -> None:
         mb = self.menuBar()
-        mFile = mb.addMenu(tr("menu_file"))
-        mEdit = mb.addMenu(tr("menu_edit"))
-        mTools = mb.addMenu(tr("menu_tools"))
-        mSrv = mb.addMenu(tr("menu_server"))
-        mSet = mb.addMenu(tr("menu_settings"))
+        self._model_actions: list[QAction] = []
 
-        def act(menu, text, slot, shortcut=None):
+        def act(menu, text, slot, shortcut="", icon="", model=False):
             a = QAction(text, self)
+            if icon:
+                a.setIcon(get_icon(icon, size=16))
             if shortcut:
                 a.setShortcut(QKeySequence(shortcut))
-            a.triggered.connect(slot)
+            a.triggered.connect(lambda _checked=False: slot())
             menu.addAction(a)
+            if model:
+                self._model_actions.append(a)
             return a
 
-        act(mFile, "Открыть модель (MDL/OBJ/FBX/GLB/STL/DAE/PLY/SMD/QC)...", self._dlg_open_file, "Ctrl+O")
-        act(mFile, "Создать 3D-примитив с нуля...", self._dlg_create_primitive, "Ctrl+N")
-        act(mFile, "Мастер порта CS:GO / Sketchfab (PBR → CS 1.6 .mdl)...", self._open_modern_port_dlg)
+        mFile = mb.addMenu(tr("menu_file"))
+        act(mFile, "Открыть...", self._dlg_open_file, "Ctrl+O", "open")
+        self._recentMenu = QMenu("Недавние файлы", self)
+        self._recentMenu.setIcon(get_icon("recent", size=16))
+        mFile.addMenu(self._recentMenu)
+        act(mFile, "Создать 3D-примитив...", self._dlg_create_primitive, "Ctrl+N", "cube")
         mFile.addSeparator()
-        act(mFile, "Открыть проект (.s3dproj)...", self._dlg_open_project)
-        act(mFile, "Сохранить проект (.s3dproj)...", self._dlg_save_project, "Ctrl+Shift+S")
+        act(mFile, "Сохранить модель...", self._dlg_save_mdl, "Ctrl+S", "save", model=True)
+        act(mFile, "Экспорт в OBJ, GLB, FBX, STL, SMD...", self._dlg_export_format, "Ctrl+E", "export", model=True)
         mFile.addSeparator()
-        act(mFile, "Сохранить MDL...", self._dlg_save_mdl, "Ctrl+S")
-        act(mFile, "Экспортировать в другой формат (OBJ/GLB/FBX/STL/DAE/PLY/SMD)...", self._dlg_export_format, "Ctrl+E")
+        act(mFile, "Открыть проект...", self._dlg_open_project)
+        act(mFile, "Сохранить проект...", self._dlg_save_project, "Ctrl+Shift+S", model=True)
         mFile.addSeparator()
         act(mFile, "Выход", self.close, "Ctrl+Q")
 
-        self.actUndo = act(mEdit, "Отменить (Undo)", self.undo, "Ctrl+Z")
-        self.actRedo = act(mEdit, "Повторить (Redo)", self.redo, "Ctrl+Y")
-        mEdit.addSeparator()
-        act(mEdit, "Сброс камеры", self.viewport.fit_to_model, "R")
-        act(mEdit, "Полный экран 3D-окна", self._toggle_fullscreen_vp, "F11")
+        mEdit = mb.addMenu(tr("menu_edit"))
+        self.actUndo = act(mEdit, "Отменить", self.undo, "Ctrl+Z", "undo")
+        self.actRedo = act(mEdit, "Повторить", self.redo, "Ctrl+Y", "redo")
 
-        act(mTools, "🏠 Мастер задач (Что вы хотите сделать?)", self._open_quick_start_dlg)
-        act(mTools, "🎭 Слои мешей / Грим / Свечение поверх модели (Fullbright / Плазма / Неон)", self._activate_overlay_mesh_tab)
-        act(mTools, "🎯 3D-Проекция PNG прямо по 3D-модели (через швы UV)...", self._open_decal_3d_proj_dlg)
-        act(mTools, "🌊 Живая плазма и Анимированное свечение (SkinFamilies / +0..+9 / ReAPI)...", self._open_animated_glow_dlg)
-        act(mTools, "🧬 Адаптер CSO / CS:CZ / CS:GO / Mixamo → CS 1.6 (Auto-Rig & Фиксер)...", self._open_cso_adapter_dlg)
-        act(mTools, "🦴 3D-Кисть привязки костей + Тест позы + T/A-pose корректор...", self._open_bone_rig_paint_dlg)
-        act(mTools, "✨ HD-Ремастер старых текстур CS 1.6 (До/После + 6 фактур)...", self._open_texture_remaster_dlg)
-        act(mTools, "🎬 Донор анимаций (v_A → v_B) и Твикер поз оружия/рук...", self._open_anim_donor_dlg)
-        act(mTools, "🔫 Симулятор боя CS 1.6 (1-е лицо HUD + 1-клик тест в CS 1.6)...", self._open_combat_sim_dlg)
-        act(mTools, "📦 Менеджер пака скинов (Добавить / Заменить / Удалить скин в 1 клик)...", self._open_skin_pack_manager)
-        act(mTools, "👕 Конструктор скина: вшить шапку / крылья / рюкзак в .mdl (без Blender)...", self._open_skin_kitbash_dlg)
-        mTools.addSeparator()
-        act(mTools, "Оптимизировать Poly", lambda: self.rightTabs.setCurrentIndex(0))
-        act(mTools, "Объединить модели (10+ скинов в 1 MDL)", lambda: self.rightTabs.setCurrentIndex(1))
-        act(mTools, "Командные скины T / CT / VIP / SPARTA", lambda: self.rightTabs.setCurrentIndex(2))
-        act(mTools, "Нанести надпись / рекламу / логотип на 3D-модель", self._activate_decal_mode)
-        act(mTools, "3D Покраска (Texture Paint) и UV", lambda: self.rightTabs.setCurrentIndex(4))
-        act(mTools, "2D UV-редактор и шаблон развёртки PNG...", self._open_uv_editor_dlg)
-        act(mTools, "Редактор геометрии", lambda: self.rightTabs.setCurrentIndex(5))
-        act(mTools, "Кости, Хитбоксы и Редактор Аттачей", lambda: self.rightTabs.setCurrentIndex(6))
-        act(mTools, "События и звуки анимации (5004 / WAV)...", self._open_seq_events_dlg)
-        act(mTools, "Конвертер палитр GoldSrc (256 цв.) и *T.mdl...", self._open_palette_dlg)
-        act(mTools, "WAD3-менеджер (Просмотр / Распаковка / Сборка / Привязка)...", self._open_wad_dlg)
-        act(mTools, "🎞 SPARTA Sprite Studio PRO (фото карт, 360°, сетки, видео, ранги, .spr)...", self._open_spr_dlg)
-        act(mTools, "🎯 Мастер прицелов и AWP-сеток (.spr + weapon_*.txt)...", self._open_crosshair_studio_dlg)
-        act(mTools, "🎨 Конструктор спреев CS 1.6 (tempdecal.wad ≤ 12288 px)...", self._open_spray_creator_dlg)
-        mTools.addSeparator()
-        act(mTools, "🗺️ Карты .bsp: 3D-расстановка рекламы (.ini) + Замена баннеров...", self._open_bsp_studio_dlg)
-        act(mTools, "🧹 Убрать чужую рекламу с карты .bsp и вставить свою...", lambda: self._open_bsp_studio_dlg(initial_tab=5))
-        act(mTools, "🗺️ Карты PRO: Реклама, Entities, 2D-Радар, Спавны, Вшить .wad, Pre-Flight...", lambda: self._open_map_tools_pro_dlg(0))
-        act(mTools, "📦 Вшить внешние .wad внутрь .bsp (Анти-краш Couldn't open *.wad)...", lambda: self._open_map_tools_pro_dlg(4))
-        act(mTools, "👕 Мастер читаемости скинов команд (ESL / Неон-кант)...", self._open_skin_readability_dlg)
-        act(mTools, "🩺 Доктор посадки на пол (Z=-36.5) и честных хитбоксов .mdl...", self._open_mdl_geom_doctor_dlg)
-        act(mTools, "🔫 Редактор HUD-иконок и Killfeed (640hud*.spr + weapon_*.txt)...", self._open_hud_icon_editor_dlg)
-        act(mTools, "🌌 Skybox Studio: генератор и 3D-просмотрщик неба CS 1.6 (.tga)...", self._open_skybox_studio_dlg)
-        act(mTools, "🔊 Звуковая студия CS 1.6 (MP3 / WAV → GoldSrc Mono 22kHz WAV)...", self._open_sound_studio_dlg)
-        mTools.addSeparator()
-        act(mTools, "Примерка шапок / крыльев / p_ на игроке CS 1.6", lambda: self.rightTabs.setCurrentIndex(7))
-        act(mTools, "Мастер v_ / p_ / w_", self._open_vpw_wizard)
-        mTools.addSeparator()
-        act(mTools, "Доктор MDL (лечение $bbox / anti-decompile / >2048)...", self._open_mdl_doctor_dlg)
-        act(mTools, "Контроль честности хитбоксов (CS 1.6 Fair-Play & Auto-Fit)...", self._open_hitbox_fairplay_dlg)
-        act(mTools, "Мастер порта CS:GO / Sketchfab (PBR → CS 1.6 .mdl)...", self._open_modern_port_dlg)
-        mTools.addSeparator()
-        act(mTools, "Мастер осмотра оружия (Inspect) и перенос анимаций...", self._open_inspect_anim_dlg)
-        act(mTools, "Генератор CS:GO-скинов оружия (+ мульти-скин pev_skin)...", self._open_weapon_skin_dlg)
-        act(mTools, "Мастер материалов GoldSrc ({masked} / Chrome / Fullbright)...", self._open_material_master_dlg)
-        act(mTools, "Генератор плагинов AMXX 1.10 + ReAPI (.sma + компиляция)...", self._open_amxx_gen_dlg)
-        act(mTools, "Глубокий Diff-инспектор двух .mdl (Оригинал vs Мод)...", self._open_mdl_diff_dlg)
-        mTools.addSeparator()
-        act(mTools, "Сравнить с другой моделью (До / После)", self._dlg_compare_model)
+        mView = mb.addMenu(tr("menu_view"))
+        self._panel_actions: dict[str, QAction] = {}
+        for name, title in (("left", "Панель модели"), ("right", "Панель инструментов"), ("bottom", "Анимация")):
+            a = QAction(title, self)
+            a.setCheckable(True)
+            a.toggled.connect(lambda on, n=name: self._set_panel(n, on))
+            mView.addAction(a)
+            self._panel_actions[name] = a
+        act(mView, "Вернуть панели на место", self._reset_docks)
+        act(mView, "Начальный экран", self._toggle_home, "Ctrl+H", "home")
+        mView.addSeparator()
+        act(mView, "Показать модель целиком", self.viewport.fit_to_model, "R", "target", model=True)
+        act(mView, "Только 3D-окно", self._toggle_fullscreen_vp, "F11", "expand", model=True)
 
-        act(mSrv, "🎩 Конструктор пака шапок / крыльев (1 Precache + ReAPI /hats)...", self._open_hats_pack_dlg)
-        act(mSrv, "🌐 Менеджер FastDL (.bz2 зеркало + аудит Linux + тест sv_downloadurl)...", self._open_fastdl_manager_dlg)
-        act(mSrv, "🤖 MCP-сервер для ИИ-агентов (23 инструмента · stdio --mcp)...", lambda: self._open_mcp_hl1_dlg(0))
-        act(mSrv, "✅ Pre-Flight аудит всех карт maps/*.bsp (+ .res / mapcycle.txt)...", lambda: self._open_map_tools_pro_dlg(5))
-        act(mSrv, "☢️ Профиль игры: Half-Life 1 (valve/) ↔ CS 1.6 (cstrike/)...", lambda: self._open_mcp_hl1_dlg(1))
-        act(mSrv, "🔫 Конструктор кастомного оружия «под ключ» (v_/p_/w_ + WAV + HUD + ReAPI)...", self._open_weapon_pack_dlg)
-        act(mSrv, "🚀 Полный ревизор сборки cstrike/ (+1-клик авто-починка WAV / *T.mdl / .spr)...", self._open_server_auditor_dlg)
-        act(mSrv, "📊 Профайлер «FPS и вес сборки» (ТОП-20 + авто-оптимизация)...", self._open_fps_profiler_dlg)
-        act(mSrv, "📄 Конструктор motd.txt CS 1.6 (лимит 1536 байт + превью)...", self._open_motd_builder_dlg)
-        act(mSrv, "Оптимизация сервера CS 1.6 (папка models/)", self._open_server_opt)
-        act(mSrv, "Пакетная обработка (100+ моделей)", self._open_batch_dlg)
-        act(mSrv, "Менеджер коллекций (Библиотека)", self._open_library_dlg)
-        act(mSrv, "Render Studio (CS-SPARTA.COM / GameCMS / GIF)", self._open_render_dlg)
-        act(mSrv, "Экспорт структуры FastDL + AMXX", self._dlg_export_amxx_all)
+        for cid, title, accent in CATEGORIES:
+            menu, group = mb.addMenu(title), None
+            for cmd in commands_in(cid):
+                if group is not None and cmd.group != group:
+                    menu.addSeparator()
+                group = cmd.group
+                a = act(menu, cmd.title, lambda k=cmd.key: self._run_command(k), cmd.shortcut)
+                a.setIcon(get_icon(cmd.icon, size=16, accent=accent))
+                a.setStatusTip(cmd.desc)
 
-        self.actSimpleUi = act(mSet, "Простой интерфейс (для новичков — только главные кнопки)", lambda checked: self._apply_ui_mode("simple" if checked else "pro", save=True))
+        mSet = mb.addMenu(tr("menu_settings"))
+        act(mSet, "Найти инструмент...", self._open_palette_cmd, "Ctrl+K", "search")
+        act(mSet, "Все инструменты...", self._open_quick_start_dlg, "F1", "hub")
+        mSet.addSeparator()
+        self.actSimpleUi = QAction("Простой режим", self)
         self.actSimpleUi.setCheckable(True)
-        self.actSimpleUi.setChecked(self.ui_mode == "simple")
-        act(mSet, "Переключить тему (Тёмная SPARTA / Светлая)", self._toggle_theme)
-        act(mSet, "Язык: Русский / English", self._toggle_lang)
-        self.actSoftGl = act(mSet, "Режим совместимости 3D (Software OpenGL для старых ПК / Win7)", self._toggle_software_gl_pref)
+        self.actSimpleUi.setStatusTip("Оставить только основные панели")
+        self.actSimpleUi.toggled.connect(lambda on: self._apply_ui_mode("simple" if on else "pro", save=True))
+        mSet.addAction(self.actSimpleUi)
+        act(mSet, "Сменить тему", self._toggle_theme, "", "sun")
+        act(mSet, "Язык меню: русский / English", self._toggle_lang, "", "globe")
+        self.actSoftGl = QAction("Совместимость 3D для старых видеокарт", self)
         self.actSoftGl.setCheckable(True)
         self.actSoftGl.setChecked(str(self.settings.value("force_software_gl", False)).strip().lower() in ("1", "true", "yes"))
-        act(mSet, "Сбросить расположение панелей", self._reset_docks)
+        self.actSoftGl.triggered.connect(lambda _checked=False: self._toggle_software_gl_pref())
+        mSet.addAction(self.actSoftGl)
         mSet.addSeparator()
-        act(mSet, "✨ Галерея пресетов сообщества (.s3dpreset)...", lambda: self._open_presets_updates_dlg(0))
-        act(mSet, "🤖 MCP-сервер для ИИ и Half-Life 1 (valve/)...", lambda: self._open_mcp_hl1_dlg(0))
-        act(mSet, "🔄 Проверить обновления (GitHub Releases)...", lambda: self._open_presets_updates_dlg(1))
+        act(mSet, "Проверить обновления...", lambda: self._open_presets_updates_dlg(1), "", "refresh")
 
-        # Sleek Studio Top Toolbar (Simple Mode — crisp vector icons, clean groups, zero clutter!)
-        stb = QToolBar("Простая панель")
-        stb.setObjectName("SimpleToolBar")
-        stb.setMovable(False)
-        stb.setIconSize(QSize(15, 15))
-        stb.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        self.addToolBar(stb)
-        self.simpleToolBar = stb
-
-        def _add_tb_btn(lbl: str, ic: str, acc: str, tip: str, slot, pill: str = "", icon_only: bool = False):
-            a = QAction(get_icon(ic, "#FFFFFF" if pill == "primary" else "#DCE6F5", 15, acc), "" if icon_only else lbl, self)
-            a.setToolTip(tip)
-            a.triggered.connect(slot)
-            stb.addAction(a)
-            w_btn = stb.widgetForAction(a)
-            if w_btn is not None:
-                if pill:
-                    w_btn.setProperty("pill", pill)
-                if icon_only and isinstance(w_btn, QToolButton):
-                    w_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
-                w_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            return a
-
-        _add_tb_btn("Открыть", "open", "#FFF3C4", "Открыть .mdl, .spr, .bsp, .mp3/.wav, .wad или 3D-модель (Ctrl+O)", self._dlg_open_file, pill="primary")
-        _add_tb_btn("Сохр.", "save", "#F0BA49", "Сохранить готовую модель .mdl (Ctrl+S)", self._dlg_save_mdl)
-        _add_tb_btn("Undo", "undo", "#F0BA49", "Отменить последнее действие (Ctrl+Z)", self.undo, icon_only=True)
-        _add_tb_btn("Redo", "redo", "#F0BA49", "Повторить действие (Ctrl+Y)", self.redo, icon_only=True)
-        stb.addSeparator()
-        _add_tb_btn("Слои", "layers", "#39D2F7", "Слои, Грим и Свечение: добавить новые меши поверх модели со своей текстурой (Fullbright плазма / неон / грим — оригинал не трогается!)", self._activate_overlay_mesh_tab, pill="cyan")
-        _add_tb_btn("Пак", "pack", "#F2B63D", "Менеджер пака скинов: добавить 21-й скин, заменить или удалить за 2 клика!", self._open_skin_pack_manager)
-        _add_tb_btn("Вшить", "kitbash", "#E56B4E", "Конструктор скина (без Blender): вшить шапку, крылья или рюкзак прямо в .mdl игрока!", self._open_skin_kitbash_dlg)
-        stb.addSeparator()
-        _add_tb_btn("Спрайты", "sprites", "#3BD484", "SPARTA Sprite Studio PRO: фото карт, 360°, Sprite Sheet, видео→.spr, ранги и AMXX!", self._open_spr_dlg)
-        _add_tb_btn("Карты", "maps", "#5DA6FF", "Карты .bsp: 3D-расстановка рекламы по стенам (.ini) + замена щитов внутри .bsp!", self._open_bsp_studio_dlg)
-        _add_tb_btn("Звуки", "sound", "#3BD484", "Звуковая студия CS 1.6: MP3/M4A/WAV → 22050 Hz Mono WAV + обрезка на волне!", self._open_sound_studio_dlg)
-        _add_tb_btn("Ревизор", "auditor", "#3BD484", "Полный ревизор папки cstrike/ сервера: найдёт и починит битые WAV, *T.mdl и тяжёлые .spr!", self._open_server_auditor_dlg)
-        stb.addSeparator()
-        _add_tb_btn("Задачи", "hub", "#F0BA49", "Открыть центр задач: выберите нужный инструмент из 17 простым языком", self._open_quick_start_dlg)
-        _add_tb_btn("Профи", "pro", "#F0BA49", "Показать все профессиональные панели и инженерные вкладки", lambda: self._apply_ui_mode("pro", save=True), pill="ghost")
-
-        # Primary Top Toolbar (Pro Mode — all Section 23 buttons)
+        # --- One toolbar for both modes ---
         tb = QToolBar("Основная панель")
-        tb.setObjectName("MainToolBar")
+        tb.setObjectName("HeaderToolBar")
         tb.setMovable(False)
+        tb.setFloatable(False)
+        tb.toggleViewAction().setEnabled(False)
         self.addToolBar(tb)
         self.mainToolBar = tb
+        head = AdaptiveRow("bare")
+        head.row.setContentsMargins(0, 0, 0, 0)
+        head.row.setSpacing(3)
+        head.setSizePolicy(QtWidgets.QSizePolicy.Policy.Expanding, QtWidgets.QSizePolicy.Policy.Preferred)
+        self._header = head
 
-        for lbl, tip, slot in [
-            ("Простой", "Переключиться на простой и понятный интерфейс (8 главных кнопок)", lambda: self._apply_ui_mode("simple", save=True)),
-            ("Пак+", "Менеджер пака скинов: добавить 21-й скин, заменить, удалить или вытащить скин", self._open_skin_pack_manager),
-            ("Открыть", "Открыть модель или проект (Ctrl+O)", self._dlg_open_file),
-            ("Создать", "Создать 3D-примитив с нуля (Ctrl+N)", self._dlg_create_primitive),
-            ("Сохранить", "Сохранить CS 1.6 MDL (Ctrl+S)", self._dlg_save_mdl),
-            ("↶", "Отменить последнее действие (Ctrl+Z)", self.undo),
-            ("↷", "Повторить действие (Ctrl+Y)", self.redo),
-            ("Poly", "Интеллектуальная оптимизация Poly (QEM)", lambda: self.rightTabs.setCurrentIndex(0)),
-            ("Слияние", "Объединить 10–20 скинов в 1 MDL", lambda: self.rightTabs.setCurrentIndex(1)),
-            ("T/CT", "Командные скины T / CT / VIP / SPARTA", lambda: self.rightTabs.setCurrentIndex(2)),
-            ("Текст", "Удобное 3D-размещение надписей, рекламы и логотипов на любой участок модели", self._activate_decal_mode),
-            ("Кисть", "3D-покраска модели по слоям (+ Заплатка/Клон Alt+клик)", self._activate_paint_mode),
-            ("UV", "2D UV-редактор, шаблон PNG для Photoshop/GIMP и трансформация UV", self._open_uv_editor_dlg),
-            ("Палитра", "Конвертер палитр GoldSrc (256 цв.) и починка *T.mdl", self._open_palette_dlg),
-            ("WAD", "WAD3-менеджер (просмотр, распаковка, сборка, привязка к MDL)", self._open_wad_dlg),
-            ("SPR", "SPARTA Sprite Studio PRO: фото карт, удаление фона, текст/анимации, редактор .spr и HUD", self._open_spr_dlg),
-            ("Руки", "Замена рук, примерка на игроке и мастер v_-оружия CS 1.6", lambda: self.rightTabs.setCurrentIndex(7)),
-            ("v/p/w", "Генератор комплекта v_ / p_ / w_", self._open_vpw_wizard),
-            ("Аттачи", "Редактор костей, хитбоксов и аттачей (Attachments)", lambda: self.rightTabs.setCurrentIndex(6)),
-            ("Проверка", "Проверить совместимость с CS 1.6 (Валидатор)", self._run_validator_tab),
-            ("QC", "Декомпилятор / Компилятор QC и AMXX", lambda: self.rightTabs.setCurrentIndex(9)),
-            ("Экспорт", "Экспорт в OBJ/GLB/FBX/STL/DAE/PLY/SMD", self._dlg_export_format),
-            ("Сравнить", "Сравнить с другой моделью (До / После)", self._dlg_compare_model),
-            ("Сервер", "Анализ и оптимизация папки models/ сервера", self._open_server_opt),
-            ("Пакет", "Пакетная обработка 100+ моделей", self._open_batch_dlg),
-            ("Библ.", "Менеджер коллекций (Библиотека моделей)", self._open_library_dlg),
-            ("Рендер", "Render Studio (PNG / GameCMS / 360° GIF)", self._open_render_dlg),
-        ]:
-            a = QAction(lbl, self)
-            a.setToolTip(tip)
-            a.triggered.connect(slot)
-            tb.addAction(a)
+        def button(text, icon, tip, slot=None, action=None, accent="gold"):
+            b = QToolButton()
+            b.setText(text)
+            b.setIcon(get_icon(icon, size=17, accent=accent))
+            b.setIconSize(QSize(17, 17))
+            b.setToolTip(tip)
+            b.setAccessibleName(text or tip)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon if text else Qt.ToolButtonStyle.ToolButtonIconOnly)
+            if slot is not None:
+                b.clicked.connect(lambda _checked=False: slot())
+            if action is not None:
+                action.changed.connect(lambda: b.setEnabled(action.isEnabled()))
+            return b
+
+        def separator():
+            line = QFrame()
+            line.setFixedSize(1, 22)
+            set_qss(line, "background: @border;")
+            head.row.addSpacing(4)
+            head.row.addWidget(line)
+            head.row.addSpacing(4)
+
+        b_open = button("Открыть", "open", "Открыть файл (Ctrl+O). Стрелка справа: недавние файлы", self._dlg_open_file)
+        b_open.setProperty("pill", "primary")
+        b_open.setIcon(tint_for_primary(b_open.icon()))
+        b_open.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
+        b_open.setMenu(self._recentMenu)
+        head.row.addWidget(b_open)
+        save_action = next(a for a in self._model_actions if a.shortcut() == QKeySequence("Ctrl+S"))
+        head.row.addWidget(button("Сохранить", "save", "Сохранить модель (Ctrl+S)", self._dlg_save_mdl, save_action))
+        head.row.addWidget(button("", "undo", "Отменить (Ctrl+Z)", self.undo, self.actUndo))
+        head.row.addWidget(button("", "redo", "Повторить (Ctrl+Y)", self.redo, self.actRedo))
+        separator()
+        for text, key in (
+            ("Слои", "overlay_meshes"), ("Пак скинов", "skin_pack"), ("Спрайты", "sprite_studio"),
+            ("Карты", "bsp_studio"), ("Звуки", "sound_studio"), ("Сервер", "server_auditor"),
+        ):
+            cmd = BY_KEY[key]
+            head.add_flex(button(text, cmd.icon, f"{cmd.title}. {cmd.desc}", lambda k=key: self._run_command(k), accent=CATEGORY_ACCENT[cmd.cat]))
+        # Engineering tools live in one menu, so the captions of the main ones always fit
+        self._proButton = button("Ещё", "more", "Проверка, сравнение, UV, WAD и рендер")
+        pro_menu = QMenu(self._proButton)
+        pro_menu.setToolTipsVisible(True)
+        for key in ("validate", "compare", "uv_editor", "wad_manager", "render"):
+            cmd = BY_KEY[key]
+            act = pro_menu.addAction(get_icon(cmd.icon, size=16, accent=CATEGORY_ACCENT[cmd.cat]), cmd.title)
+            act.setToolTip(cmd.desc)
+            act.triggered.connect(lambda _checked=False, k=key: self._run_command(k))
+            if cmd.needs_model:
+                self._model_actions.append(act)
+        self._proButton.setMenu(pro_menu)
+        self._proButton.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        head.add_flex(self._proButton)
+        head.row.addStretch(1)
+
+        b_find = button("Найти инструмент    Ctrl+K", "search", "Поиск по всем инструментам", self._open_palette_cmd)
+        b_find.setProperty("pill", "search")
+        head.add_flex(b_find)
+        head.row.addSpacing(6)
+        self._mode_buttons: dict[str, QToolButton] = {}
+        for mode, text, tip, seg in (("simple", "Простой", "Только основные панели", "first"), ("pro", "Профи", "Все панели и инженерные вкладки", "last")):
+            b = QToolButton()
+            b.setText(text)
+            b.setToolTip(tip)
+            b.setCheckable(True)
+            b.setProperty("pill", "segment")
+            b.setProperty("seg", seg)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.clicked.connect(lambda _checked=False, m=mode: self._apply_ui_mode(m, save=True))
+            self._mode_buttons[mode] = b
+            head.row.addWidget(b)
+            if seg == "first":
+                head.row.addSpacing(-head.row.spacing() * 2 - 1)
+        head.row.addSpacing(4)
+        self._themeButton = button("", "sun", "Светлая или тёмная тема", self._toggle_theme)
+        head.row.addWidget(self._themeButton)
+        tb.addWidget(head)
 
     # ------------------------------------------------------------------
     # Left Dock: Model Info, Bodygroups, Skin Families, Textures, Scene Tree
@@ -895,153 +919,118 @@ class SpartaMainWindow(QMainWindow):
     def _build_left_dock(self) -> None:
         self.leftDock = QDockWidget(tr("dock_scene"), self)
         self.leftDock.setObjectName("LeftSceneDock")
+        self.leftDock.setFeatures(QDockWidget.DockWidgetFeature.DockWidgetMovable)
+        self.leftDock.setTitleBarWidget(DockHeader(tr("dock_scene"), lambda: self._set_panel("left", False)))
         w = QWidget()
         lay = QVBoxLayout(w)
-        lay.setContentsMargins(8, 8, 8, 8)
-        lay.setSpacing(8)
+        lay.setContentsMargins(10, 10, 10, 10)
+        lay.setSpacing(10)
 
-        # Modern Model Summary Card (clean pill badge + 2x2 metric chips)
+        # --- Model summary ---
         card = QFrame()
         card.setProperty("panel", "card")
         cl = QVBoxLayout(card)
-        cl.setContentsMargins(10, 9, 10, 9)
-        cl.setSpacing(6)
-
+        cl.setContentsMargins(12, 10, 12, 10)
+        cl.setSpacing(7)
         self.lblModelInfo = QLabel("Модель не открыта")
+        self.lblModelInfo.setProperty("role", "h2")
         self.lblModelInfo.setWordWrap(True)
-        self.lblModelInfo.setStyleSheet("font-size: 13px; font-weight: 700; color: #F5F8FD; background: transparent;")
         cl.addWidget(self.lblModelInfo)
-
         self.lblModelRoleBadge = QLabel("Перетащите .mdl в окно")
-        self.lblModelRoleBadge.setStyleSheet(
-            "background: #1B2436; color: #F0BA49; border: 1px solid #2D3B56; "
-            "border-radius: 5px; padding: 2px 7px; font-size: 10.5px; font-weight: 600;"
-        )
+        self.lblModelRoleBadge.setProperty("role", "badge")
         self.lblModelRoleBadge.setSizePolicy(QtWidgets.QSizePolicy.Policy.Maximum, QtWidgets.QSizePolicy.Policy.Fixed)
         cl.addWidget(self.lblModelRoleBadge)
 
-        def _metric_chip(cap: str) -> tuple[QFrame, QLabel]:
-            f = QFrame()
-            f.setProperty("panel", "metric")
-            fl = QVBoxLayout(f)
-            fl.setContentsMargins(7, 5, 7, 5)
-            fl.setSpacing(1)
-            lc = QLabel(cap)
-            lc.setStyleSheet("color: #6F829E; font-size: 9px; font-weight: 700; letter-spacing: 0.4px; background: transparent;")
-            lv = QLabel("—")
-            lv.setStyleSheet("color: #EAF1FC; font-size: 12px; font-weight: 700; background: transparent;")
-            fl.addWidget(lc)
-            fl.addWidget(lv)
-            return f, lv
-
         mgrid = QGridLayout()
-        mgrid.setSpacing(5)
-        f_tri, self._metricTris = _metric_chip("ПОЛИГОНЫ")
-        f_vtx, self._metricVerts = _metric_chip("ВЕРШИНЫ")
-        f_anm, self._metricAnims = _metric_chip("АНИМАЦИИ")
-        f_sz, self._metricSize = _metric_chip("РАЗМЕР")
-        mgrid.addWidget(f_tri, 0, 0); mgrid.addWidget(f_vtx, 0, 1)
-        mgrid.addWidget(f_anm, 1, 0); mgrid.addWidget(f_sz, 1, 1)
+        mgrid.setHorizontalSpacing(12)
+        mgrid.setVerticalSpacing(6)
+        metrics = []
+        for i, (cap, tip) in enumerate((
+            ("Полигоны, всего", "Во всех сабмоделях файла. На экране видна только выбранная, поэтому в углу 3D-окна число меньше"), ("Вершины", "Самая тяжёлая сабмодель. Предел движка: 2048"),
+            ("Анимации", "Количество секвенций"), ("Размер", "Размер файла .mdl"),
+        )):
+            box = QVBoxLayout()
+            box.setSpacing(0)
+            lc, lv = QLabel(cap), QLabel("–")
+            lc.setProperty("role", "caption")
+            lv.setProperty("role", "metric")
+            lc.setToolTip(tip)
+            lv.setToolTip(tip)
+            box.addWidget(lc)
+            box.addWidget(lv)
+            mgrid.addLayout(box, i // 2, i % 2)
+            metrics.append(lv)
+        self._metricTris, self._metricVerts, self._metricAnims, self._metricSize = metrics
         cl.addLayout(mgrid)
-
-        self.lblLimits = QLabel("Кости: —  ·  Текстуры: —  ·  Хитб.: —")
+        self.lblLimits = QLabel("")
+        self.lblLimits.setProperty("role", "caption")
         self.lblLimits.setWordWrap(True)
-        self.lblLimits.setStyleSheet("color: #8295B2; font-size: 10.5px; background: transparent;")
         cl.addWidget(self.lblLimits)
         lay.addWidget(card)
 
-        # Unified Skins & Bodygroups Card
+        # --- Skins and submodels ---
         gb_bg = QGroupBox("Скины и сабмодели")
-        bgl = QVBoxLayout(gb_bg)
-        bgl.setContentsMargins(7, 7, 7, 7)
-        bgl.setSpacing(5)
-        self.cbBodyPart = QComboBox()
-        self.cbBodyPart.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.cbBodyPart.setMinimumContentsLength(10)
+        form = QFormLayout(gb_bg)
+        self.cbBodyPart, self.cbSubmodel, self.cbSkinFam = QComboBox(), QComboBox(), QComboBox()
+        for cap, cb, tip in (
+            ("Часть", self.cbBodyPart, "Bodygroup модели"), ("Скин", self.cbSubmodel, "Сабмодель (pev_body)"), ("Цвет", self.cbSkinFam, "Набор текстур (pev_skin)"),
+        ):
+            cb.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            cb.setMinimumContentsLength(8)
+            cb.setToolTip(tip)
+            form.addRow(cap, cb)
         self.cbBodyPart.currentIndexChanged.connect(self._sync_submodel_combo)
-        self.cbSubmodel = QComboBox()
-        self.cbSubmodel.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.cbSubmodel.setMinimumContentsLength(10)
         self.cbSubmodel.currentIndexChanged.connect(self._on_submodel_changed)
-
-        sf_row = QHBoxLayout()
-        sf_row.setSpacing(6)
-        lbl_sf = QLabel("Цвет (Skin):")
-        lbl_sf.setStyleSheet("color: #8FA2BF; font-size: 11px; background: transparent;")
-        self.cbSkinFam = QComboBox()
-        self.cbSkinFam.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.cbSkinFam.setMinimumContentsLength(8)
         self.cbSkinFam.currentIndexChanged.connect(lambda idx: self.viewport.set_skin_family(max(0, idx)))
-        sf_row.addWidget(lbl_sf)
-        sf_row.addWidget(self.cbSkinFam, 1)
-
-        btnPackMgr = QPushButton(" Пак скинов (+ / ред.)")
-        btnPackMgr.setIcon(get_icon("pack", "#FFFFFF", 15, "#FFF2C2"))
-        btnPackMgr.setMinimumHeight(31)
-        btnPackMgr.setProperty("accent", "sparta")
-        btnPackMgr.setCursor(Qt.CursorShape.PointingHandCursor)
-        btnPackMgr.setToolTip("Простое окно: добавить 21-й скин, заменить или удалить любой скин в этом .mdl за 2 клика!")
+        btnPackMgr = QPushButton("Пак скинов")
+        btnPackMgr.setIcon(get_icon("pack", size=16))
+        btnPackMgr.setToolTip("Добавить, заменить или удалить скин в этом .mdl")
         btnPackMgr.clicked.connect(self._open_skin_pack_manager)
-
-        btnExtract = QPushButton(" Извлечь скин в .mdl")
-        btnExtract.setIcon(get_icon("extract", "#C6D5EA", 14, "#F0BA49"))
-        btnExtract.setMinimumHeight(28)
-        btnExtract.setCursor(Qt.CursorShape.PointingHandCursor)
-        btnExtract.setToolTip("Извлечь выбранный скин (сабмодель) в отдельный файл .mdl")
+        btnExtract = QPushButton("Извлечь")
+        btnExtract.setIcon(get_icon("extract", size=16))
+        btnExtract.setToolTip("Сохранить выбранный скин отдельным файлом .mdl")
         btnExtract.clicked.connect(self._extract_active_submodel)
-
-        bgl.addWidget(self.cbBodyPart)
-        bgl.addWidget(self.cbSubmodel)
-        bgl.addLayout(sf_row)
-        bgl.addWidget(btnPackMgr)
-        bgl.addWidget(btnExtract)
+        pack_row = QHBoxLayout()
+        pack_row.setSpacing(6)
+        pack_row.addWidget(btnPackMgr, 1)
+        pack_row.addWidget(btnExtract, 1)
+        form.addRow(pack_row)
         lay.addWidget(gb_bg)
 
-        # Textures list (zero horizontal scrollbar, crisp 32px icons, clean elide + 1-click PNG export right on top!)
-        gb_tx = QGroupBox("Текстуры и материалы")
+        # --- Textures ---
+        gb_tx = QGroupBox("Текстуры")
         txl = QVBoxLayout(gb_tx)
-        txl.setContentsMargins(6, 7, 6, 6)
-        txl.setSpacing(5)
-
-        tx_btn_row = QHBoxLayout()
-        tx_btn_row.setSpacing(4)
-        bTexExpPng = QPushButton(" Экспорт PNG")
-        bTexExpPng.setIcon(get_icon("export_png", "#DCE6F5", 13, "#F0BA49"))
-        bTexExpPng.setStyleSheet("padding: 4px 6px; font-size: 11px;")
-        bTexExpPng.setCursor(Qt.CursorShape.PointingHandCursor)
-        bTexExpPng.setToolTip("Сохранить выбранную текстуру модели в PNG в 1 клик (ПКМ по текстуре — ещё больше опций)")
-        bTexExpPng.clicked.connect(self._export_selected_texture_png_quick)
-
-        bTexExpAll = QPushButton(" Все PNG")
-        bTexExpAll.setIcon(get_icon("open", "#DCE6F5", 13, "#39D2F7"))
-        bTexExpAll.setStyleSheet("padding: 4px 6px; font-size: 11px;")
-        bTexExpAll.setCursor(Qt.CursorShape.PointingHandCursor)
-        bTexExpAll.setToolTip("Экспортировать ВСЕ текстуры открытой модели в выбранную папку в формате PNG")
-        bTexExpAll.clicked.connect(self._export_all_textures_png_quick)
-
-        tx_btn_row.addWidget(bTexExpPng, 1)
-        tx_btn_row.addWidget(bTexExpAll, 1)
-        txl.addLayout(tx_btn_row)
-
+        txl.setSpacing(6)
         self.listTextures = QListWidget()
-        self.listTextures.setMinimumHeight(96)
+        self.listTextures.setMinimumHeight(120)
         self.listTextures.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.listTextures.setTextElideMode(Qt.TextElideMode.ElideMiddle)
         self.listTextures.setIconSize(QSize(28, 28))
-        self.listTextures.setSpacing(2)
         self.listTextures.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.listTextures.customContextMenuRequested.connect(self._on_textures_context_menu)
         self.listTextures.currentRowChanged.connect(self._on_texture_selected)
-        txl.addWidget(self.listTextures)
-        lay.addWidget(gb_tx, 1)
+        self.listTextures.setToolTip("Правая кнопка мыши: экспорт, замена и другие действия")
+        txl.addWidget(self.listTextures, 1)
+        tx_row = QHBoxLayout()
+        tx_row.setSpacing(6)
+        for text, tip, slot in (
+            ("Сохранить PNG", "Сохранить выбранную текстуру в PNG", self._export_selected_texture_png_quick),
+            ("Все в PNG", "Сохранить все текстуры модели в папку", self._export_all_textures_png_quick),
+        ):
+            b = QPushButton(text)
+            b.setToolTip(tip)
+            b.clicked.connect(slot)
+            tx_row.addWidget(b, 1)
+        txl.addLayout(tx_row)
+        lay.addWidget(gb_tx, 2)
 
-        # Bones / Hitboxes / Attachments tree (Pro mode)
-        self._gb_scene_tree = QGroupBox("Скелет, Хитбоксы, Attachments")
+        # --- Bones, hitboxes, attachments (Pro mode) ---
+        self._gb_scene_tree = QGroupBox("Структура модели")
         trl = QVBoxLayout(self._gb_scene_tree)
-        trl.setContentsMargins(6, 7, 6, 6)
         self.sceneTree = QTreeWidget()
-        self.sceneTree.setMinimumHeight(90)
-        self.sceneTree.setHeaderLabels(["Элемент", "Инфо"])
+        self.sceneTree.setMinimumHeight(110)
+        self.sceneTree.setHeaderLabels(["Элемент", "Сведения"])
+        self.sceneTree.setColumnWidth(0, 150)
         trl.addWidget(self.sceneTree)
         lay.addWidget(self._gb_scene_tree, 1)
 
@@ -1049,9 +1038,10 @@ class SpartaMainWindow(QMainWindow):
         left_scroll.setWidgetResizable(True)
         left_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         left_scroll.setWidget(w)
-        left_scroll.setMinimumWidth(262)
+        w.setAutoFillBackground(False)
+        left_scroll.viewport().setAutoFillBackground(False)
         self.leftDock.setWidget(left_scroll)
-        self.leftDock.setMinimumWidth(266)
+        self.leftDock.setMinimumWidth(LEFT_WIDTH)
         self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self.leftDock)
 
     # ------------------------------------------------------------------
@@ -1062,61 +1052,113 @@ class SpartaMainWindow(QMainWindow):
         self.rightDock = QDockWidget(tr("dock_inspector"), self)
         self.rightDock.setObjectName("RightToolsDock")
         self.rightTabs = QTabWidget()
-        self.rightTabs.setTabPosition(QTabWidget.TabPosition.North)
-        self.rightTabs.setElideMode(Qt.TextElideMode.ElideNone)
-        self.rightTabs.setUsesScrollButtons(True)
+        self.rightTabs.setObjectName("ToolPanels")
         self.rightTabs.setDocumentMode(True)
+        self.rightTabs.tabBar().hide()
 
-        def wrap_scroll(widget: QWidget) -> QScrollArea:
+        def add(widget: QWidget, title: str) -> None:
             sc = QScrollArea()
             sc.setWidgetResizable(True)
             sc.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            sc.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
             sc.setWidget(widget)
-            return sc
+            widget.setAutoFillBackground(False)
+            sc.viewport().setAutoFillBackground(False)
+            # A long item must not make the whole panel wider than the dock
+            for cb in widget.findChildren(QComboBox):
+                cb.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+                cb.setMinimumContentsLength(8)
+            if widget.layout() is not None:
+                widget.layout().setContentsMargins(10, 10, 4, 12)
+                widget.layout().setSpacing(10)
+            self.rightTabs.addTab(sc, title)
 
-        self.rightTabs.addTab(wrap_scroll(self._build_tab_poly()), "Poly")
-        self.rightTabs.addTab(wrap_scroll(self._build_tab_merge()), "Слияние")
-        self.rightTabs.addTab(wrap_scroll(self._build_tab_team()), "Цвет")
-        self.rightTabs.addTab(wrap_scroll(self._build_tab_decal()), "Текст")
-        self.rightTabs.addTab(wrap_scroll(self._build_tab_paint_uv()), "Кисть")
-        self.rightTabs.addTab(wrap_scroll(self._build_tab_geom()), "Геометр.")
-        self.rightTabs.addTab(wrap_scroll(self._build_tab_rig_hb()), "Кости")
-        self.rightTabs.addTab(wrap_scroll(self._build_tab_cs16()), "CS 1.6")
-        self.rightTabs.addTab(wrap_scroll(self._build_tab_validator()), "Проверка")
-        self.rightTabs.addTab(wrap_scroll(self._build_tab_qc_amxx()), "QC/AMXX")
-        self.rightTabs.addTab(wrap_scroll(self._build_tab_quickstart()), "Старт")
-        self.rightTabs.addTab(wrap_scroll(self._build_tab_overlay_meshes()), "Слои")
-        self.rightTabs.currentChanged.connect(self._update_beginner_guide)
+        # Tab indices are part of the internal contract (presets, tests, tips): add new tabs at the end only
+        add(self._build_tab_poly(), "Полигоны")
+        add(self._build_tab_merge(), "Слияние")
+        add(self._build_tab_team(), "Цвет")
+        add(self._build_tab_decal(), "Текст")
+        add(self._build_tab_paint_uv(), "Кисть")
+        add(self._build_tab_geom(), "Геометрия")
+        add(self._build_tab_rig_hb(), "Скелет")
+        add(self._build_tab_cs16(), "Примерка")
+        add(self._build_tab_validator(), "Проверка")
+        add(self._build_tab_qc_amxx(), "QC")
+        add(self._build_tab_quickstart(), "Задачи")
+        add(self._build_tab_overlay_meshes(), "Слои")
+        self.rightTabs.setCurrentIndex(TAB_TASKS)
 
-        self.rightTabs.setMinimumWidth(384)
-        self.rightDock.setWidget(self.rightTabs)
-        self.rightDock.setMinimumWidth(388)
+        self.toolRail = NavRail(self.rightTabs, [(i, *TOOL_TABS[i]) for i in TOOL_TAB_ORDER])
+
+        head = QFrame()
+        head.setProperty("panel", "header")
+        hl = QGridLayout(head)
+        hl.setContentsMargins(14, 9, 6, 9)
+        hl.setVerticalSpacing(3)
+        self.lblToolTitle = QLabel("")
+        self.lblToolTitle.setProperty("role", "h2")
+        self.lblBeginnerGuide = QLabel("")
+        self.lblBeginnerGuide.setProperty("role", "muted")
+        self.lblBeginnerGuide.setWordWrap(True)
+        hide = QToolButton()
+        hide.setIcon(get_icon("close", "text3", 14))
+        hide.setToolTip("Скрыть панель. Вернуть её можно в меню «Вид»")
+        hide.setAccessibleName("Скрыть панель инструментов")
+        hide.clicked.connect(lambda _checked=False: self._set_panel("right", False))
+        hl.addWidget(self.lblToolTitle, 0, 0)
+        hl.addWidget(hide, 0, 1, Qt.AlignmentFlag.AlignTop)
+        hl.addWidget(self.lblBeginnerGuide, 1, 0, 1, 2)
+        hl.setColumnStretch(0, 1)
+
+        body = QWidget()
+        body.setObjectName("Surface")
+        body.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        row = QHBoxLayout(body)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(0)
+        row.addWidget(self.toolRail)
+        col = QVBoxLayout()
+        col.setSpacing(0)
+        col.addWidget(head)
+        col.addWidget(self.rightTabs, 1)
+        row.addLayout(col, 1)
+
+        self.rightTabs.currentChanged.connect(self._on_tool_tab_changed)
+        self.rightDock.setTitleBarWidget(QWidget())
+        self.rightDock.setFeatures(QDockWidget.DockWidgetFeature.DockWidgetMovable)
+        self.rightDock.setWidget(body)
+        self.rightDock.setMinimumWidth(RIGHT_WIDTH)
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.rightDock)
 
     # --- Tab 1: Poly Optimizer (Section 5 + Smart Lossless Attribute-Aware QEM) ---
     def _build_tab_poly(self) -> QWidget:
         w = QWidget()
-        w.setMaximumWidth(368)
         lay = QVBoxLayout(w)
-        gb = QGroupBox("Оптимизация Poly (Attribute QEM)")
+        gb = QGroupBox("Настройки сжатия")
         f = QFormLayout(gb)
         self.cbPolyMode = QComboBox()
         self.cbPolyMode.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.cbPolyMode.setMinimumContentsLength(10)
         for k, v in OPTIMIZER_MODES.items():
             self.cbPolyMode.addItem(v["name_ru"], k)
+            self.cbPolyMode.setItemData(self.cbPolyMode.count() - 1, v["hint_ru"], Qt.ItemDataRole.ToolTipRole)
         self.cbPolyMode.setCurrentIndex(0)  # Default: Smart Lossless Auto
         self.cbPolyMode.currentIndexChanged.connect(self._on_poly_mode_changed)
         f.addRow("Режим:", self.cbPolyMode)
+        self.lblPolyHint = QLabel(OPTIMIZER_MODES["smart_auto"]["hint_ru"])
+        self.lblPolyHint.setProperty("role", "muted")
+        self.lblPolyHint.setWordWrap(True)
+        f.addRow(self.lblPolyHint)
 
         self.spPolyPct = QSpinBox(); self.spPolyPct.setRange(5, 85); self.spPolyPct.setValue(55); self.spPolyPct.setSuffix("%")
-        f.addRow("Макс. снижение %:", self.spPolyPct)
+        f.addRow("Убрать не более:", self.spPolyPct)
 
         self.spPolyTris = QSpinBox(); self.spPolyTris.setRange(0, 60000); self.spPolyTris.setValue(0)
-        f.addRow("Цель треугольников:", self.spPolyTris)
+        self.spPolyTris.setSpecialValueText("Подобрать")
+        f.addRow("Оставить полигонов:", self.spPolyTris)
 
         self.spPolyErr = QDoubleSpinBox(); self.spPolyErr.setRange(0.01, 5.0); self.spPolyErr.setValue(0.22); self.spPolyErr.setSingleStep(0.05)
-        f.addRow("Порог погрешности:", self.spPolyErr)
+        f.addRow("Погрешность:", self.spPolyErr)
 
         self.cbPolySub = QComboBox()
         self.cbPolySub.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
@@ -1124,34 +1166,34 @@ class SpartaMainWindow(QMainWindow):
         self.cbPolySub.addItem("Вся модель", "")
         f.addRow("Сабмодель:", self.cbPolySub)
 
-        self.chkPolyFace = QCheckBox("Защитить лицо и глаза (5×)"); self.chkPolyFace.setChecked(True)
-        self.chkPolyHands = QCheckBox("Защитить руки / перчатки (v_)"); self.chkPolyHands.setChecked(True)
-        self.chkPolyUv = QCheckBox("Защита UV-швов и текста"); self.chkPolyUv.setChecked(True)
-        self.chkPolyBones = QCheckBox("Защита стыков костей (0 шипов)"); self.chkPolyBones.setChecked(True)
-        self.chkPolyGuard = QCheckBox("Авто-стоп до потери качества"); self.chkPolyGuard.setChecked(True)
-        self.chkPolyFastBin = QCheckBox("Быстрый бинарный режим"); self.chkPolyFastBin.setChecked(True)
-        self.chkPolyFastBin.setToolTip("Прямая бинарная запись .mdl (10-25× быстрее, 100% сохраняет текстуры, палитры, анимации и хитбоксы!)")
+        self.chkPolyFace = QCheckBox("Беречь лицо и глаза"); self.chkPolyFace.setChecked(True)
+        self.chkPolyHands = QCheckBox("Беречь руки и перчатки (v_)"); self.chkPolyHands.setChecked(True)
+        self.chkPolyUv = QCheckBox("Беречь UV-швы и надписи"); self.chkPolyUv.setChecked(True)
+        self.chkPolyBones = QCheckBox("Беречь стыки костей"); self.chkPolyBones.setChecked(True)
+        self.chkPolyGuard = QCheckBox("Остановиться до потери качества"); self.chkPolyGuard.setChecked(True)
+        self.chkPolyFastBin = QCheckBox("Без перекомпиляции"); self.chkPolyFastBin.setChecked(True)
+        self.chkPolyFastBin.setToolTip("Прямая запись в .mdl: быстрее и сохраняет текстуры, палитры, анимации и хитбоксы")
         f.addRow(self.chkPolyFace); f.addRow(self.chkPolyHands); f.addRow(self.chkPolyUv)
         f.addRow(self.chkPolyBones); f.addRow(self.chkPolyGuard); f.addRow(self.chkPolyFastBin)
 
-        btnRun = QPushButton("💎 Оптимизировать Poly (Live 3D)")
+        btnRun = QPushButton("Уменьшить полигоны")
         btnRun.setProperty("accent", "sparta")
         btnRun.setMinimumHeight(34)
         btnRun.clicked.connect(self._run_poly_opt)
         f.addRow(btnRun)
 
-        self.btnPolyCompare = QPushButton("👁 Сравнить До / После в 3D")
+        self.btnPolyCompare = QPushButton("Сравнить до и после")
         self.btnPolyCompare.setEnabled(False)
         self.btnPolyCompare.clicked.connect(self._compare_poly_before_after)
         f.addRow(self.btnPolyCompare)
 
-        btnLod = QPushButton("Создать LOD1 / LOD2 / LOD3")
+        btnLod = QPushButton("Создать LOD 1–3")
         btnLod.clicked.connect(self._run_generate_lods)
         f.addRow(btnLod)
         lay.addWidget(gb)
 
         self._poly_before_mdl_path: Path | None = None
-        self.txtPolyResult = QPlainTextEdit(); self.txtPolyResult.setReadOnly(True); self.txtPolyResult.setMaximumHeight(165)
+        self.txtPolyResult = QPlainTextEdit(); self.txtPolyResult.setReadOnly(True); self.txtPolyResult.setMaximumHeight(165); self.txtPolyResult.setPlaceholderText("Здесь появится результат сжатия")
         lay.addWidget(self.txtPolyResult)
         lay.addStretch(1)
         return w
@@ -1161,31 +1203,32 @@ class SpartaMainWindow(QMainWindow):
         cfg = OPTIMIZER_MODES.get(mk)
         if not cfg:
             return
+        self.lblPolyHint.setText(cfg["hint_ru"])
         self.spPolyPct.setValue(int(round(float(cfg.get("default_reduction", 0.40)) * 100)))
         self.spPolyErr.setValue(float(cfg.get("max_error_limit", 0.22)))
 
     # --- Tab 2: Multi-Model Merger (Section 6) ---
     def _build_tab_merge(self) -> QWidget:
         w = QWidget(); lay = QVBoxLayout(w)
-        gb = QGroupBox("Объединение скинов (10–20 в 1 MDL)")
+        gb = QGroupBox("Что объединить")
         vl = QVBoxLayout(gb)
 
         self.cbMergeMode = QComboBox()
-        self.cbMergeMode.addItem("Bodygroups — разная 3D-геометрия (pev_body)", "bodygroups")
-        self.cbMergeMode.addItem("Skin Families — одна сетка, разные текстуры (pev_skin)", "skinfamilies")
-        self.cbMergeMode.addItem("Hybrid — комбинированный (Body + Skin)", "hybrid")
+        self.cbMergeMode.addItem("Разные модели (pev_body)", "bodygroups")
+        self.cbMergeMode.addItem("Одна модель, разные текстуры (pev_skin)", "skinfamilies")
+        self.cbMergeMode.addItem("Смешанный: модели и текстуры", "hybrid")
         vl.addWidget(self.cbMergeMode)
 
         hb = QHBoxLayout()
-        self.edMergeBase = QLineEdit(); self.edMergeBase.setPlaceholderText("Базовая модель (скелет и анимации)...")
+        self.edMergeBase = QLineEdit(); self.edMergeBase.setPlaceholderText("Базовая модель: скелет и анимации")
         bCur = QPushButton("Текущая"); bCur.clicked.connect(lambda: self.mdl and self.edMergeBase.setText(str(self.mdl.path)))
         bPick = QPushButton("..."); bPick.clicked.connect(self._pick_merge_base)
         hb.addWidget(self.edMergeBase, 1); hb.addWidget(bCur); hb.addWidget(bPick)
         vl.addLayout(hb)
 
         hb2 = QHBoxLayout()
-        bAdd = QPushButton("+ Добавить скины (.mdl)"); bAdd.setProperty("accent", "sparta"); bAdd.clicked.connect(self._add_merge_skins)
-        bAn = QPushButton("Авто-анализ"); bAn.clicked.connect(self._analyze_merge)
+        bAdd = QPushButton("Добавить скины"); bAdd.setProperty("accent", "soft"); bAdd.clicked.connect(self._add_merge_skins)
+        bAn = QPushButton("Анализ"); bAn.clicked.connect(self._analyze_merge)
         bClr = QPushButton("Очистить"); bClr.clicked.connect(self._clear_merge)
         hb2.addWidget(bAdd); hb2.addWidget(bAn); hb2.addWidget(bClr)
         vl.addLayout(hb2)
@@ -1194,8 +1237,8 @@ class SpartaMainWindow(QMainWindow):
         vl.addWidget(self.listMerge)
 
         hb_ord = QHBoxLayout()
-        bUp = QPushButton("↑ Выше"); bUp.clicked.connect(lambda: self._move_merge_item(-1))
-        bDn = QPushButton("↓ Ниже"); bDn.clicked.connect(lambda: self._move_merge_item(1))
+        bUp = QPushButton("Выше"); bUp.clicked.connect(lambda: self._move_merge_item(-1))
+        bDn = QPushButton("Ниже"); bDn.clicked.connect(lambda: self._move_merge_item(1))
         bRm = QPushButton("Удалить"); bRm.clicked.connect(self._remove_merge_item)
         hb_ord.addWidget(bUp); hb_ord.addWidget(bDn); hb_ord.addWidget(bRm)
         vl.addLayout(hb_ord)
@@ -1203,26 +1246,26 @@ class SpartaMainWindow(QMainWindow):
         f = QFormLayout()
         self.edMergeBgName = QLineEdit("skin")
         self.cbMergeTexMode = QComboBox()
-        self.cbMergeTexMode.addItem("Авто-подбор (влезть в 2 МБ)", "auto_fit")
-        self.cbMergeTexMode.addItem("Умный атлас текстур", "atlas_smart")
-        self.cbMergeTexMode.addItem("Без потерь (Dedup BMP)", "dedup")
+        self.cbMergeTexMode.addItem("Уложиться в 2 МБ", "auto_fit")
+        self.cbMergeTexMode.addItem("Общий атлас", "atlas_smart")
+        self.cbMergeTexMode.addItem("Без потерь", "dedup")
         self.cbMergeAtlas = QComboBox()
         for sz in (512, 384, 256): self.cbMergeAtlas.addItem(f"{sz}×{sz}", sz)
         self.cbMergeAtlas.setCurrentIndex(1)
-        self.chkMergeHands = QCheckBox("Общие руки v_ (не дублировать)"); self.chkMergeHands.setChecked(True)
-        self.chkMergeAlign = QCheckBox("Авто-выравнивание доноров"); self.chkMergeAlign.setChecked(True)
-        f.addRow("Имя $bodygroup:", self.edMergeBgName)
+        self.chkMergeHands = QCheckBox("Общие руки v_ для всех скинов"); self.chkMergeHands.setChecked(True)
+        self.chkMergeAlign = QCheckBox("Выровнять скины по базовой модели"); self.chkMergeAlign.setChecked(True)
+        f.addRow("Имя группы:", self.edMergeBgName)
         f.addRow("Текстуры:", self.cbMergeTexMode)
         f.addRow("Атлас:", self.cbMergeAtlas)
         f.addRow(self.chkMergeHands); f.addRow(self.chkMergeAlign)
         vl.addLayout(f)
 
-        btnMerge = QPushButton("Объединить в 1 MDL")
+        btnMerge = QPushButton("Объединить в один .mdl")
         btnMerge.setProperty("accent", "sparta")
         btnMerge.clicked.connect(self._run_merge)
         vl.addWidget(btnMerge)
 
-        self.txtMergeLog = QPlainTextEdit(); self.txtMergeLog.setReadOnly(True); self.txtMergeLog.setMaximumHeight(140)
+        self.txtMergeLog = QPlainTextEdit(); self.txtMergeLog.setReadOnly(True); self.txtMergeLog.setMaximumHeight(140); self.txtMergeLog.setPlaceholderText("Ход объединения")
         vl.addWidget(self.txtMergeLog)
         lay.addWidget(gb)
         lay.addStretch(1)
@@ -1231,12 +1274,12 @@ class SpartaMainWindow(QMainWindow):
     # --- Tab 3: Team Skins (Section 7 — All 10 Presets) ---
     def _build_tab_team(self) -> QWidget:
         w = QWidget(); lay = QVBoxLayout(w)
-        gb1 = QGroupBox("10 командных пресетов CS 1.6 (Live 3D)")
+        gb1 = QGroupBox("Готовые цвета")
         grid = QGridLayout(gb1)
         presets_order = [
             ("t_red", "T Красный", "team_t"), ("ct_blue", "CT Синий", "team_ct"),
             ("vip_gold", "VIP Золотой", ""), ("admin_black", "ADMIN Чёрный", ""),
-            ("premium_purple", "PREMIUM Фиол.", ""), ("sparta_red_gold", "SPARTA Красн-Зол.", "sparta"),
+            ("premium_purple", "PREMIUM Фиолетовый", ""), ("sparta_red_gold", "SPARTA", ""),
             ("camo", "Камуфляж", ""), ("military", "Военный", ""),
             ("metallic", "Металлический", ""), ("custom", "Свой цвет...", ""),
         ]
@@ -1247,22 +1290,22 @@ class SpartaMainWindow(QMainWindow):
             grid.addWidget(b, idx // 2, idx % 2)
         lay.addWidget(gb1)
 
-        gb2 = QGroupBox("Тонкая настройка (сохранение теней, царапин, кожи)")
+        gb2 = QGroupBox("Точная настройка")
         f = QFormLayout(gb2)
         self.cbRcMode = QComboBox()
         for k, lbl in [
-            ("smart_team", "Умная покраска (тени + складки)"),
-            ("duotone_sparta", "SPARTA Красно-Золотой дуотон"),
+            ("smart_team", "С тенями и складками"),
+            ("duotone_sparta", "Красно-золотой SPARTA"),
             ("metallic_tint", "Металлический блеск"),
             ("camo_pattern", "Тактический камуфляж"),
-            ("hue_shift", "Сдвиг оттенка (Hue Shift)"),
+            ("hue_shift", "Сдвиг оттенка"),
             ("selective_hue", "Замена выбранного цвета"),
         ]:
             self.cbRcMode.addItem(lbl, k)
         self.cbRcMode.currentIndexChanged.connect(lambda: self._rc_timer.start(80))
-        f.addRow("Алгоритм:", self.cbRcMode)
+        f.addRow("Способ:", self.cbRcMode)
 
-        self.btnRcColor = QPushButton("#D92626"); self.btnRcColor.clicked.connect(self._pick_rc_color)
+        self.btnRcColor = ColorButton("#D92626"); self.btnRcColor.clicked.connect(self._pick_rc_color)
         f.addRow("Цвет:", self.btnRcColor)
 
         self.slRcStrength = QSlider(Qt.Orientation.Horizontal); self.slRcStrength.setRange(0, 100); self.slRcStrength.setValue(88)
@@ -1275,32 +1318,32 @@ class SpartaMainWindow(QMainWindow):
         f.addRow("Сила:", self.slRcStrength)
         f.addRow("Насыщенность:", self.slRcSat)
         f.addRow("Яркость:", self.slRcBright)
-        f.addRow("Защита кожи/лица:", self.slRcSkin)
-        f.addRow("Защита металла/теней:", self.slRcDark)
+        f.addRow("Беречь кожу:", self.slRcSkin)
+        f.addRow("Беречь тени:", self.slRcDark)
 
-        self.chkRcDither = QCheckBox("8-bit дизеринг"); self.chkRcFullbright = QCheckBox("Fullbright подсветка")
+        self.chkRcDither = QCheckBox("Сглаживать палитру"); self.chkRcFullbright = QCheckBox("Светиться в темноте")
         f.addRow(self.chkRcDither, self.chkRcFullbright)
 
         self.listRcTex = QListWidget(); self.listRcTex.setMaximumHeight(115)
+        self.listRcTex.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.listRcTex.itemChanged.connect(lambda: self._rc_timer.start(80))
-        f.addRow("Материалы:", self.listRcTex)
+        f.addRow("Текстуры:", self.listRcTex)
 
         hb = QHBoxLayout()
-        bRst = QPushButton("Сброс превью"); bRst.clicked.connect(self._reset_recolor_preview)
-        bApp = QPushButton("Применить цвет"); bApp.setProperty("accent", "sparta"); bApp.clicked.connect(self._apply_recolor_commit)
+        bRst = QPushButton("Сбросить"); bRst.clicked.connect(self._reset_recolor_preview)
+        bApp = QPushButton("Применить цвет"); bApp.setProperty("accent", "ok"); bApp.clicked.connect(self._apply_recolor_commit)
         hb.addWidget(bRst); hb.addWidget(bApp)
         f.addRow(hb)
         lay.addWidget(gb2)
 
-        gb3 = QGroupBox("Пакет T (Красный) + CT (Синий) в 1 клик")
+        gb3 = QGroupBox("Скины для двух команд")
         vl3 = QVBoxLayout(gb3)
-        self.chkTeamOrig = QCheckBox("Сохранить оригинал как Skin 0 (Skin 1=T, Skin 2=CT)"); self.chkTeamOrig.setChecked(True)
-        b1 = QPushButton("Создать 1 MDL (T + CT через SkinFamilies · 111-seq safe)")
-        b1.setProperty("accent", "ok"); b1.clicked.connect(self._export_team_single)
-        b2 = QPushButton("Создать 2 файла: model_t.mdl + model_ct.mdl")
+        self.chkTeamOrig = QCheckBox("Оставить исходный цвет как Skin 0"); self.chkTeamOrig.setChecked(True)
+        b1 = QPushButton("T и CT в одном файле .mdl")
+        b1.setToolTip("Skin 1: T, Skin 2: CT. Переключается через pev_skin"); b1.clicked.connect(self._export_team_single)
+        b2 = QPushButton("Два файла: _t.mdl и _ct.mdl")
         b2.clicked.connect(self._export_team_dual)
-        bWpnSkin = QPushButton("Генератор CS:GO-скинов оружия (+ мульти-скин pev_skin)...")
-        bWpnSkin.setProperty("accent", "sparta")
+        bWpnSkin = QPushButton("Скины оружия в стиле CS:GO...")
         bWpnSkin.clicked.connect(self._open_weapon_skin_dlg)
         vl3.addWidget(self.chkTeamOrig); vl3.addWidget(b1); vl3.addWidget(b2); vl3.addWidget(bWpnSkin)
         lay.addWidget(gb3)
@@ -1312,7 +1355,7 @@ class SpartaMainWindow(QMainWindow):
         w = QWidget(); lay = QVBoxLayout(w)
         lay.setSpacing(6)
 
-        gbPlace = QGroupBox("1. Авто-наложение (ровно в 1 клик)")
+        gbPlace = QGroupBox("1. Где разместить")
         vp = QVBoxLayout(gbPlace)
 
         auto_grid = QGridLayout()
@@ -1320,37 +1363,35 @@ class SpartaMainWindow(QMainWindow):
         for z_idx, (z_lbl, z_tip, z_fn) in enumerate([
             ("👕 Спина", "Автоматически положить ровно по центру спины с авто-размером", lambda: self._auto_place_decal_zone("player_back")),
             ("🛡️ Грудь", "Автоматически положить ровно по центру груди с авто-размером", lambda: self._auto_place_decal_zone("player_chest")),
-            ("👕+🛡️ Обе", "За 1 клик положить рекламу ровно на спину и грудь (или оба бока оружия)", self._auto_place_both_zones),
+            ("👕 Спина и грудь", "Положить рекламу ровно на спину и грудь (или оба бока оружия)", self._auto_place_both_zones),
             ("🔫 Оружие", "Автоматически положить ровно вдоль корпуса оружия (не задевая руки)", lambda: self._auto_place_decal_zone("weapon_side_left")),
-            ("💪 Плечо", "Компактная нашивка / логотип ровно на плечо модели игрока", lambda: self._auto_place_decal_zone("player_shoulder_r")),
-            ("📐 Размер", "Автоматически подобрать идеальный размер под текущее место на модели", self._auto_fit_current_decal_size),
+            ("👤 Плечо", "Компактная нашивка / логотип ровно на плечо модели игрока", lambda: self._auto_place_decal_zone("player_shoulder_r")),
+            ("📐 Подобрать размер", "Автоматически подобрать идеальный размер под текущее место на модели", self._auto_fit_current_decal_size),
         ]):
             bz = QPushButton(z_lbl)
             bz.setToolTip(z_tip)
-            if z_idx == 0:
-                bz.setProperty("accent", "sparta")
             bz.clicked.connect(z_fn)
             auto_grid.addWidget(bz, z_idx // 2, z_idx % 2)
         vp.addLayout(auto_grid)
 
-        self.chkDecalAutoWrap = QCheckBox("Ровнять и оборачивать по форме")
+        self.chkDecalAutoWrap = QCheckBox("Повторять форму модели")
         self.chkDecalAutoWrap.setChecked(True)
         self.chkDecalAutoWrap.setToolTip("Сглаживает неровные треугольники, держит текст ровно по горизонту и равномерно оборачивает вокруг изогнутой груди/спины/ствола")
         self.chkDecalAutoWrap.toggled.connect(self._schedule_decal_preview)
         vp.addWidget(self.chkDecalAutoWrap)
 
-        self.chkDecalAutoSize = QCheckBox("Авто-размер при клике по модели")
+        self.chkDecalAutoSize = QCheckBox("Подбирать размер по месту")
         self.chkDecalAutoSize.setChecked(True)
         self.chkDecalAutoSize.setToolTip("При клике по модели автоматически подбирает размер надписи под ширину поверхности")
         vp.addWidget(self.chkDecalAutoSize)
 
-        self.btnPlaceDecalMode = QPushButton("🎯 Кликни / тяни сам по 3D")
+        self.btnPlaceDecalMode = QPushButton("Указать место на модели")
         self.btnPlaceDecalMode.clicked.connect(self._arm_decal_click)
         vp.addWidget(self.btnPlaceDecalMode)
 
-        self.lblDecalQuality = QLabel("Нажмите кнопку авто-наложения выше или кликните по 3D-модели.")
+        self.lblDecalQuality = QLabel("Выберите место выше или укажите его мышью.")
         self.lblDecalQuality.setWordWrap(True)
-        self.lblDecalQuality.setStyleSheet("color: #9AA7B8; font-size: 11px;")
+        set_qss(self.lblDecalQuality, "color: #9AA7B8; font-size: 11px;")
         vp.addWidget(self.lblDecalQuality)
 
         # 1-click ad templates
@@ -1364,17 +1405,17 @@ class SpartaMainWindow(QMainWindow):
         vp.addLayout(pr_row)
 
         src_row = QHBoxLayout()
-        self.btnDecalModeText = QPushButton("Текст / Реклама")
+        self.btnDecalModeText = QPushButton("Свой текст")
         self.btnDecalModeText.clicked.connect(self._set_decal_source_text)
-        self.btnDecalPickLogo = QPushButton("PNG Лого...")
+        self.btnDecalPickLogo = QPushButton("Логотип PNG...")
         self.btnDecalPickLogo.clicked.connect(self._pick_decal_logo)
         src_row.addWidget(self.btnDecalModeText)
         src_row.addWidget(self.btnDecalPickLogo)
         vp.addLayout(src_row)
 
-        self.lblDecalSource = QLabel("Источник: Текст (живой предпросмотр)")
+        self.lblDecalSource = QLabel("Сейчас: текст")
         self.lblDecalSource.setWordWrap(True)
-        self.lblDecalSource.setStyleSheet("color: #E8C067; font-size: 11px; font-weight: 600;")
+        set_qss(self.lblDecalSource, "color: #E8C067; font-size: 11px; font-weight: 600;")
         vp.addWidget(self.lblDecalSource)
         lay.addWidget(gbPlace)
 
@@ -1383,7 +1424,7 @@ class SpartaMainWindow(QMainWindow):
         f.setSpacing(5)
 
         self.edDecalText = QPlainTextEdit("CS-SPARTA.COM")
-        self.edDecalText.setPlaceholderText("Текст или реклама (2–3 строки через Enter)...")
+        self.edDecalText.setPlaceholderText("Одна или несколько строк")
         self.edDecalText.setMaximumHeight(54)
         self.edDecalText.textChanged.connect(self._schedule_decal_preview)
         f.addRow("Текст:", self.edDecalText)
@@ -1391,12 +1432,12 @@ class SpartaMainWindow(QMainWindow):
         self.cbDecalProj = QComboBox()
         self.cbDecalProj.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.cbDecalProj.setMinimumContentsLength(14)
-        self.cbDecalProj.addItem("3D-проекция (ровно везде)", "3d")
-        self.cbDecalProj.addItem("2D UV-накладка (по текстуре)", "2d")
+        self.cbDecalProj.addItem("3D-проекция", "3d")
+        self.cbDecalProj.addItem("По развёртке текстуры", "2d")
         self.cbDecalProj.currentIndexChanged.connect(self._schedule_decal_preview)
         f.addRow("Режим:", self.cbDecalProj)
 
-        self.chkDecalCrossTex = QCheckBox("Захват соседних текстур (через швы)")
+        self.chkDecalCrossTex = QCheckBox("Переходить на соседние текстуры")
         self.chkDecalCrossTex.setChecked(False)
         self.chkDecalCrossTex.toggled.connect(self._schedule_decal_preview)
         f.addRow(self.chkDecalCrossTex)
@@ -1415,7 +1456,7 @@ class SpartaMainWindow(QMainWindow):
         self.spDecalWidth3d.valueChanged.connect(lambda v: (self.slDecalSize.blockSignals(True), self.slDecalSize.setValue(int(round(v * 10))), self.slDecalSize.blockSignals(False), self._schedule_decal_preview()))
         sz_row.addWidget(self.slDecalSize, 1)
         sz_row.addWidget(self.spDecalWidth3d)
-        f.addRow("Размер на 3D:", sz_row)
+        f.addRow("Размер:", sz_row)
 
         # Live Rotation slider + spinbox
         rot_row = QHBoxLayout()
@@ -1439,27 +1480,27 @@ class SpartaMainWindow(QMainWindow):
         f.addRow("Шрифт:", self.cbDecalFont)
 
         self.cbDecalStyle = QComboBox()
-        for k, lbl in [("normal", "Обычный + обводка"), ("metallic", "Металлическая надпись"), ("engrave", "Гравировка"), ("relief", "Рельеф"), ("glow", "Свечение (неон)")]:
+        for k, lbl in [("normal", "Обычный с обводкой"), ("metallic", "Металл"), ("engrave", "Гравировка"), ("relief", "Рельеф"), ("glow", "Неон")]:
             self.cbDecalStyle.addItem(lbl, k)
         self.cbDecalStyle.currentIndexChanged.connect(self._schedule_decal_preview)
         f.addRow("Эффект:", self.cbDecalStyle)
 
         col_row = QHBoxLayout()
-        self.btnDecalColor = QPushButton("#F5C542"); self.btnDecalColor.clicked.connect(self._pick_decal_color)
-        self.btnDecalStrokeColor = QPushButton("#111111"); self.btnDecalStrokeColor.clicked.connect(self._pick_decal_stroke_color)
+        self.btnDecalColor = ColorButton("#F5C542"); self.btnDecalColor.clicked.connect(self._pick_decal_color)
+        self.btnDecalStrokeColor = ColorButton("#111111"); self.btnDecalStrokeColor.clicked.connect(self._pick_decal_stroke_color)
         self.spDecalStroke = QSpinBox(); self.spDecalStroke.setRange(0, 8); self.spDecalStroke.setValue(2); self.spDecalStroke.setSuffix("px")
         self.spDecalStroke.valueChanged.connect(self._schedule_decal_preview)
         col_row.addWidget(self.btnDecalColor); col_row.addWidget(self.btnDecalStrokeColor); col_row.addWidget(self.spDecalStroke)
-        f.addRow("Текст/Обв.:", col_row)
+        f.addRow("Цвета:", col_row)
 
         self.spDecalSize = QSpinBox(); self.spDecalSize.setRange(10, 128); self.spDecalSize.setValue(40); self.spDecalSize.setSuffix("px")
         self.spDecalSize.setToolTip("Разрешение шрифта штампа (для 2D UV-режима задаёт размер в пикселях)")
         self.spDecalSize.valueChanged.connect(self._schedule_decal_preview)
-        self.spDecalOpacity = QSpinBox(); self.spDecalOpacity.setRange(10, 100); self.spDecalOpacity.setValue(100); self.spDecalOpacity.setSuffix("%")
+        self.spDecalOpacity = QSpinBox(); self.spDecalOpacity.setRange(10, 100); self.spDecalOpacity.setValue(100); self.spDecalOpacity.setSuffix("%"); self.spDecalOpacity.setToolTip("Непрозрачность надписи")
         self.spDecalOpacity.valueChanged.connect(self._schedule_decal_preview)
         op_row = QHBoxLayout()
         op_row.addWidget(self.spDecalSize); op_row.addWidget(self.spDecalOpacity)
-        f.addRow("Шрифт/Прозр.:", op_row)
+        f.addRow("Кегль:", op_row)
 
         self.spDecalCurve = QDoubleSpinBox(); self.spDecalCurve.setRange(-1.0, 1.0); self.spDecalCurve.setSingleStep(0.1); self.spDecalCurve.setValue(0.0)
         self.spDecalCurve.valueChanged.connect(self._schedule_decal_preview)
@@ -1467,33 +1508,33 @@ class SpartaMainWindow(QMainWindow):
 
         fl_row = QHBoxLayout()
         self.chkDecalShadow = QCheckBox("Тень"); self.chkDecalShadow.setChecked(True); self.chkDecalShadow.toggled.connect(self._schedule_decal_preview)
-        self.chkDecalFlipH = QCheckBox("Зерк.H"); self.chkDecalFlipH.toggled.connect(self._schedule_decal_preview)
-        self.chkDecalFlipV = QCheckBox("Зерк.V"); self.chkDecalFlipV.toggled.connect(self._schedule_decal_preview)
+        self.chkDecalFlipH = QCheckBox("Отразить ↔"); self.chkDecalFlipH.toggled.connect(self._schedule_decal_preview)
+        self.chkDecalFlipV = QCheckBox("Отразить ↕"); self.chkDecalFlipV.toggled.connect(self._schedule_decal_preview)
         fl_row.addWidget(self.chkDecalShadow); fl_row.addWidget(self.chkDecalFlipH); fl_row.addWidget(self.chkDecalFlipV)
         f.addRow(fl_row)
 
         # Readable Ad Banner Plate
-        self.chkDecalBg = QCheckBox("Подложка (баннер под рекламу)")
+        self.chkDecalBg = QCheckBox("Подложка под надписью")
         self.chkDecalBg.toggled.connect(self._schedule_decal_preview)
         f.addRow(self.chkDecalBg)
 
         bg_row = QHBoxLayout()
-        self.btnDecalBgCol = QPushButton("#0E131D"); self.btnDecalBgCol.clicked.connect(self._pick_decal_bg_color)
-        self.btnDecalBorderCol = QPushButton("#F5C542"); self.btnDecalBorderCol.clicked.connect(self._pick_decal_border_color)
+        self.btnDecalBgCol = ColorButton("#0E131D"); self.btnDecalBgCol.clicked.connect(self._pick_decal_bg_color)
+        self.btnDecalBorderCol = ColorButton("#F5C542"); self.btnDecalBorderCol.clicked.connect(self._pick_decal_border_color)
         self.spDecalBgOp = QSpinBox(); self.spDecalBgOp.setRange(15, 100); self.spDecalBgOp.setValue(82); self.spDecalBgOp.setSuffix("%")
         self.spDecalBgOp.valueChanged.connect(self._schedule_decal_preview)
         bg_row.addWidget(self.btnDecalBgCol); bg_row.addWidget(self.btnDecalBorderCol); bg_row.addWidget(self.spDecalBgOp)
-        f.addRow("Фон/Рамка:", bg_row)
+        f.addRow("Фон и рамка:", bg_row)
         lay.addWidget(gb)
 
-        gbMgr = QGroupBox("3. Сохранение в модель (.mdl)")
+        gbMgr = QGroupBox("3. Сохранить в модель")
         vm = QVBoxLayout(gbMgr)
         act_row = QHBoxLayout()
-        bPin = QPushButton("✔ Закрепить")
-        bPin.setProperty("accent", "ok")
+        bPin = QPushButton("Закрепить")
+        bPin.setProperty("accent", "soft")
         bPin.setToolTip("Зафиксировать текущую надпись на модели, чтобы разместить следующую на другом участке")
         bPin.clicked.connect(self._commit_current_decal)
-        bClrPrev = QPushButton("✕ Убрать превью")
+        bClrPrev = QPushButton("Убрать")
         bClrPrev.clicked.connect(self._clear_decal_preview)
         act_row.addWidget(bPin, 2); act_row.addWidget(bClrPrev, 1)
         vm.addLayout(act_row)
@@ -1503,24 +1544,23 @@ class SpartaMainWindow(QMainWindow):
         vm.addWidget(self.listPlacedDecals)
 
         del_row = QHBoxLayout()
-        bDelD = QPushButton("- Удалить"); bDelD.clicked.connect(self._delete_selected_placed_decal)
-        bClrAll = QPushButton("Очистить все"); bClrAll.clicked.connect(self._clear_all_placed_decals)
+        bDelD = QPushButton("Удалить"); bDelD.clicked.connect(self._delete_selected_placed_decal)
+        bClrAll = QPushButton("Удалить все"); bClrAll.clicked.connect(self._clear_all_placed_decals)
         del_row.addWidget(bDelD); del_row.addWidget(bClrAll)
         vm.addLayout(del_row)
 
-        bSaveMdl = QPushButton("💾 В текстуру .mdl (0 лишних tris)")
-        bSaveMdl.setProperty("accent", "sparta")
+        bSaveMdl = QPushButton("Нанести на текстуру")
+        bSaveMdl.setProperty("accent", "ok")
         bSaveMdl.setToolTip("Мгновенно запекает все надписи в текстуру модели без перекомпиляции")
         bSaveMdl.clicked.connect(self._save_decals_to_mdl)
         vm.addWidget(bSaveMdl)
 
-        bHdSticker = QPushButton("🏷 HD-стикер (всегда ровно!)")
-        bHdSticker.setProperty("accent", "ok")
-        bHdSticker.setToolTip("Мгновенно (<0.5 сек, без studiomdl.exe) приклеивает облегающую изгиб 3D-наклейку со своей чёткой 256px текстурой — работает даже на зеркальных UV и 15+ МБ паках!")
+        bHdSticker = QPushButton("Чёткая наклейка поверх модели")
+        bHdSticker.setToolTip("Отдельный меш со своей текстурой 256 px повторяет форму модели. Подходит для зеркальных UV")
         bHdSticker.clicked.connect(self._bake_hd_3d_sticker)
         vm.addWidget(bHdSticker)
 
-        b3dText = QPushButton("Объёмная 3D-надпись (геометрия)")
+        b3dText = QPushButton("Объёмные буквы")
         b3dText.clicked.connect(self._bake_3d_extruded_text)
         vm.addWidget(b3dText)
         lay.addWidget(gbMgr)
@@ -1531,13 +1571,13 @@ class SpartaMainWindow(QMainWindow):
     # --- Tab 5: 3D Texture Paint & UV Editor (Sections 9 & 10) ---
     def _build_tab_paint_uv(self) -> QWidget:
         w = QWidget(); lay = QVBoxLayout(w)
-        gb1 = QGroupBox("3D Покраска поверхности (Texture Paint со слоями)")
+        gb1 = QGroupBox("Рисование по модели")
         f1 = QFormLayout(gb1)
 
         self.cbPaintTool = QComboBox()
         for k, lbl in [
             ("brush", "Кисть"),
-            ("clone", "Заплатка / Клон (Alt+клик)"),
+            ("clone", "Заплатка (Alt и клик)"),
             ("eraser", "Ластик"),
             ("fill", "Заливка слоя"),
             ("eyedropper", "Пипетка"),
@@ -1549,19 +1589,19 @@ class SpartaMainWindow(QMainWindow):
         self.cbPaintTool.setToolTip("Совет: в режиме «Заплатка / Клон» зажмите Alt+ЛКМ по чистому участку, затем рисуйте ЛКМ поверх чужой рекламы/логотипа.")
         f1.addRow("Инструмент:", self.cbPaintTool)
 
-        self.btnPaintCol = QPushButton("#DA2424"); self.btnPaintCol.clicked.connect(self._pick_paint_color)
+        self.btnPaintCol = ColorButton("#DA2424"); self.btnPaintCol.clicked.connect(self._pick_paint_color)
         f1.addRow("Цвет кисти:", self.btnPaintCol)
 
-        self.spBrushRad = QSpinBox(); self.spBrushRad.setRange(1, 80); self.spBrushRad.setValue(10)
+        self.spBrushRad = QSpinBox(); self.spBrushRad.setRange(1, 80); self.spBrushRad.setValue(10); self.spBrushRad.setSuffix(" px")
         self.spBrushHard = QSpinBox(); self.spBrushHard.setRange(5, 100); self.spBrushHard.setValue(65); self.spBrushHard.setSuffix("%")
         self.spBrushOp = QSpinBox(); self.spBrushOp.setRange(5, 100); self.spBrushOp.setValue(90); self.spBrushOp.setSuffix("%")
-        f1.addRow("Радиус px:", self.spBrushRad); f1.addRow("Жёсткость:", self.spBrushHard); f1.addRow("Прозрачность:", self.spBrushOp)
+        f1.addRow("Размер:", self.spBrushRad); f1.addRow("Жёсткость:", self.spBrushHard); f1.addRow("Непрозрачность:", self.spBrushOp)
 
-        self.chkPaintSym = QCheckBox("Симметрия (X-зеркало)")
+        self.chkPaintSym = QCheckBox("Рисовать симметрично")
         f1.addRow(self.chkPaintSym)
 
-        bStartPaint = QPushButton("Включить рисование прямо по 3D-модели")
-        bStartPaint.setProperty("accent", "sparta")
+        bStartPaint = QPushButton("Начать рисовать")
+        bStartPaint.setProperty("accent", "soft")
         bStartPaint.clicked.connect(self._activate_paint_mode)
         f1.addRow(bStartPaint)
 
@@ -1570,43 +1610,48 @@ class SpartaMainWindow(QMainWindow):
         f1.addRow("Слои:", self.listLayers)
 
         hl = QHBoxLayout()
-        bAddL = QPushButton("+ Слой"); bAddL.clicked.connect(self._add_paint_layer)
-        bDelL = QPushButton("- Слой"); bDelL.clicked.connect(self._del_paint_layer)
-        bRstL = QPushButton("Сброс"); bRstL.clicked.connect(self._restore_paint_texture)
+        bAddL = QPushButton("Добавить"); bAddL.clicked.connect(self._add_paint_layer)
+        bDelL = QPushButton("Удалить"); bDelL.clicked.connect(self._del_paint_layer)
+        bRstL = QPushButton("Очистить"); bRstL.clicked.connect(self._restore_paint_texture)
         hl.addWidget(bAddL); hl.addWidget(bDelL); hl.addWidget(bRstL)
         f1.addRow(hl)
 
-        bCommitPaint = QPushButton("Запечь слои в модель (.mdl)")
+        bCommitPaint = QPushButton("Сохранить рисунок в модель")
         bCommitPaint.setProperty("accent", "ok")
         bCommitPaint.clicked.connect(self._commit_paint_to_mdl)
         f1.addRow(bCommitPaint)
         lay.addWidget(gb1)
 
-        gb2 = QGroupBox("Редактор текстур, флагов и UV")
+        gb2 = QGroupBox("Выбранная текстура")
         f2 = QFormLayout(gb2)
-        self.chkTfFlat = QCheckBox("Flatshade"); self.chkTfChrome = QCheckBox("Chrome")
-        self.chkTfFull = QCheckBox("Fullbright"); self.chkTfAdd = QCheckBox("Additive"); self.chkTfMask = QCheckBox("Masked ({)")
+        self.chkTfFlat = QCheckBox("Без теней"); self.chkTfChrome = QCheckBox("Хром")
+        self.chkTfFull = QCheckBox("Светится"); self.chkTfAdd = QCheckBox("Сложение цвета"); self.chkTfMask = QCheckBox("Прозрачность {")
+        for c, tip in ((self.chkTfFlat, "Flatshade"), (self.chkTfChrome, "Chrome"), (self.chkTfFull, "Fullbright"), (self.chkTfAdd, "Additive: чёрный цвет невидим"), (self.chkTfMask, "Masked: синий цвет палитры невидим")):
+            c.setToolTip(tip)
         f2.addRow(self.chkTfChrome, self.chkTfMask)
         f2.addRow(self.chkTfAdd, self.chkTfFull)
         f2.addRow(self.chkTfFlat)
 
-        bUvEdit = QPushButton("2D UV-редактор и шаблон PNG (Photoshop/GIMP)...")
-        bUvEdit.setProperty("accent", "sparta")
+        bUvEdit = QPushButton("UV-редактор...")
         bUvEdit.clicked.connect(self._open_uv_editor_dlg)
-        bPalConv = QPushButton("Конвертер палитр GoldSrc (256 цв.) + *T.mdl...")
-        bPalConv.setProperty("accent", "sparta")
+        bPalConv = QPushButton("Палитры 256 цветов...")
         bPalConv.clicked.connect(self._open_palette_dlg)
-        bWadMgr = QPushButton("WAD3-менеджер (распаковка / сборка / привязка)...")
-        bWadMgr.setProperty("accent", "ok")
+        bWadMgr = QPushButton("Архивы WAD3...")
         bWadMgr.clicked.connect(self._open_wad_dlg)
-        bSaveFl = QPushButton("Сохранить флаги текстуры"); bSaveFl.clicked.connect(self._save_tex_flags)
-        bRepTex = QPushButton("Заменить текстуру из PNG/BMP/TGA/JPG..."); bRepTex.clicked.connect(self._replace_selected_texture)
-        bExpTex = QPushButton("Экспортировать текстуру (PNG/BMP/TGA/JPG)..."); bExpTex.clicked.connect(self._export_selected_texture)
-        bResize = QPushButton("Изменить размер + оценка качества PSNR"); bResize.clicked.connect(self._resize_selected_texture)
-        bDedup = QPushButton("Очистить дубликаты и неиспользуемые текстуры"); bDedup.clicked.connect(self._dedup_textures)
-        bUvBox = QPushButton("Авто-UV развёртка (Box Unwrap выбранного материала)"); bUvBox.clicked.connect(self._auto_uv_unwrap)
-        for b in (bUvEdit, bPalConv, bWadMgr, bSaveFl, bRepTex, bExpTex, bResize, bDedup, bUvBox):
-            f2.addRow(b)
+        bSaveFl = QPushButton("Записать свойства"); bSaveFl.clicked.connect(self._save_tex_flags)
+        bRepTex = QPushButton("Заменить..."); bRepTex.clicked.connect(self._replace_selected_texture)
+        bExpTex = QPushButton("Экспорт..."); bExpTex.clicked.connect(self._export_selected_texture)
+        bResize = QPushButton("Изменить размер..."); bResize.clicked.connect(self._resize_selected_texture)
+        bDedup = QPushButton("Убрать лишние"); bDedup.clicked.connect(self._dedup_textures)
+        bUvBox = QPushButton("Развернуть UV"); bUvBox.clicked.connect(self._auto_uv_unwrap)
+        bDedup.setToolTip("Удалить дубликаты и неиспользуемые текстуры")
+        bUvBox.setToolTip("Автоматическая развёртка выбранной текстуры (Box Unwrap)")
+        bSaveFl.setToolTip("Сохранить отмеченные свойства в модель")
+        tex_grid = QGridLayout()
+        tex_grid.setSpacing(6)
+        for i, b in enumerate((bSaveFl, bRepTex, bExpTex, bResize, bDedup, bUvBox, bUvEdit, bPalConv, bWadMgr)):
+            tex_grid.addWidget(b, i // 2, i % 2, 1, 2 if i == 8 else 1)
+        f2.addRow(tex_grid)
         lay.addWidget(gb2)
         lay.addStretch(1)
         return w
@@ -1614,7 +1659,7 @@ class SpartaMainWindow(QMainWindow):
     # --- Tab 6: Geometry Editor (Section 11) ---
     def _build_tab_geom(self) -> QWidget:
         w = QWidget(); lay = QVBoxLayout(w)
-        gb1 = QGroupBox("3D Трансформация (Live превью)")
+        gb1 = QGroupBox("Положение и размер")
         f = QFormLayout(gb1)
 
         def vec3_row(vals, step=0.5):
@@ -1629,38 +1674,38 @@ class SpartaMainWindow(QMainWindow):
         h_t, self.spTrT = vec3_row([0, 0, 0], 1.0)
         h_r, self.spTrR = vec3_row([0, 0, 0], 5.0)
         h_s, self.spTrS = vec3_row([1, 1, 1], 0.05)
-        f.addRow("Сдвиг X/Y/Z:", h_t); f.addRow("Поворот °:", h_r); f.addRow("Масштаб:", h_s)
+        f.addRow("Сдвиг:", h_t); f.addRow("Поворот, °:", h_r); f.addRow("Масштаб:", h_s)
 
         self.cbMirror = QComboBox()
-        for k, lbl in [("", "Нет"), ("x", "Зеркало X (Левша/Правша)"), ("y", "Зеркало Y"), ("z", "Зеркало Z")]:
+        for k, lbl in [("", "Нет"), ("x", "По X: левша или правша"), ("y", "По Y"), ("z", "По Z")]:
             self.cbMirror.addItem(lbl, k)
         f.addRow("Отражение:", self.cbMirror)
 
-        self.spSnap = QDoubleSpinBox(); self.spSnap.setRange(0.0, 16.0); self.spSnap.setValue(0.0); self.spSnap.setSingleStep(0.5)
-        f.addRow("Привязка к сетке:", self.spSnap)
+        self.spSnap = QDoubleSpinBox(); self.spSnap.setRange(0.0, 16.0); self.spSnap.setValue(0.0); self.spSnap.setSingleStep(0.5); self.spSnap.setSpecialValueText("Нет")
+        f.addRow("Шаг сетки:", self.spSnap)
 
-        self.chkGCenter = QCheckBox("Центрировать XY"); self.chkGGround = QCheckBox("На пол Z=0")
-        self.chkGFlip = QCheckBox("Вывернуть нормали"); self.chkGRecalc = QCheckBox("Пересчитать нормали")
+        self.chkGCenter = QCheckBox("По центру"); self.chkGGround = QCheckBox("На пол")
+        self.chkGFlip = QCheckBox("Вывернуть"); self.chkGRecalc = QCheckBox("Сгладить нормали")
         f.addRow(self.chkGCenter, self.chkGGround); f.addRow(self.chkGFlip, self.chkGRecalc)
 
-        bApplyTr = QPushButton("Применить 3D трансформацию"); bApplyTr.setProperty("accent", "sparta"); bApplyTr.clicked.connect(self._apply_geom_transform)
+        bApplyTr = QPushButton("Применить"); bApplyTr.setProperty("accent", "sparta"); bApplyTr.clicked.connect(self._apply_geom_transform)
         f.addRow(bApplyTr)
         lay.addWidget(gb1)
 
-        gb2 = QGroupBox("Моделирование топологии (UV + кости сохраняются)")
+        gb2 = QGroupBox("Правка сетки")
         g2 = QGridLayout(gb2)
         self.spTopoAmt = QDoubleSpinBox(); self.spTopoAmt.setRange(0.01, 20.0); self.spTopoAmt.setValue(0.35); self.spTopoAmt.setSingleStep(0.1)
-        g2.addWidget(QLabel("Параметр:"), 0, 0); g2.addWidget(self.spTopoAmt, 0, 1)
+        g2.addWidget(QLabel("Величина:"), 0, 0); g2.addWidget(self.spTopoAmt, 0, 1)
         ops = [
-            ("extrude", "Extrude"), ("bevel", "Bevel"), ("subdivide", "Subdivide"), ("smooth", "Smooth"),
-            ("merge_verts", "Merge Verts"), ("symmetry_x", "Symmetry X"), ("fill_holes", "Fill Holes"), ("fix_damaged", "Fix Damaged"),
-            ("duplicate", "Duplicate"), ("delete", "Delete Mat"),
+            ("extrude", "Выдавить"), ("bevel", "Снять фаску"), ("subdivide", "Разбить грани"), ("smooth", "Сгладить"),
+            ("merge_verts", "Слить вершины"), ("symmetry_x", "Симметрия по X"), ("fill_holes", "Закрыть дыры"), ("fix_damaged", "Починить сетку"),
+            ("duplicate", "Дублировать"), ("delete", "Удалить материал"),
         ]
         for i, (code, title) in enumerate(ops):
             b = QPushButton(title)
             b.clicked.connect(lambda _=False, op=code: self._apply_topo_op(op))
             g2.addWidget(b, 1 + i // 2, i % 2)
-        bMeas = QPushButton("Измерить точные размеры модели"); bMeas.clicked.connect(self._measure_model)
+        bMeas = QPushButton("Измерить модель"); bMeas.clicked.connect(self._measure_model)
         g2.addWidget(bMeas, 7, 0, 1, 2)
         lay.addWidget(gb2)
         lay.addStretch(1)
@@ -1669,31 +1714,32 @@ class SpartaMainWindow(QMainWindow):
     # --- Tab 7: Skeleton & Hitboxes / Attachments (Sections 12 & 15) ---
     def _build_tab_rig_hb(self) -> QWidget:
         w = QWidget(); lay = QVBoxLayout(w)
-        gb1 = QGroupBox("Редактор скелета и костей")
+        gb1 = QGroupBox("Кости")
         f1 = QFormLayout(gb1)
         self.cbBones = QComboBox()
         f1.addRow("Кость:", self.cbBones)
-        self.edBoneName = QLineEdit(); self.edBoneName.setPlaceholderText("Новое имя кости...")
+        self.edBoneName = QLineEdit(); self.edBoneName.setPlaceholderText("Новое имя")
         f1.addRow("Имя:", self.edBoneName)
         hb1 = QHBoxLayout()
         bRen = QPushButton("Переименовать"); bRen.clicked.connect(lambda: self._edit_skeleton("rename"))
-        bAdd = QPushButton("+ Добавить"); bAdd.clicked.connect(lambda: self._edit_skeleton("add"))
+        bAdd = QPushButton("Добавить"); bAdd.clicked.connect(lambda: self._edit_skeleton("add"))
         bDel = QPushButton("Удалить"); bDel.clicked.connect(lambda: self._edit_skeleton("delete"))
         hb1.addWidget(bRen); hb1.addWidget(bAdd); hb1.addWidget(bDel)
         f1.addRow(hb1)
 
-        gb2 = QGroupBox("Редактор Хитбоксов (CS 1.6)")
+        gb2 = QGroupBox("Хитбоксы")
         f2 = QFormLayout(gb2)
-        self.chkHbLock = QCheckBox("Защита хитбоксов от случайных изменений"); self.chkHbLock.setChecked(True)
+        self.chkHbLock = QCheckBox("Защитить от случайных правок"); self.chkHbLock.setChecked(True)
         self.chkHbLock.toggled.connect(lambda v: setattr(self, "hitbox_locked", v))
         f2.addRow(self.chkHbLock)
 
         self.cbHitbox = QComboBox(); self.cbHitbox.currentIndexChanged.connect(self._sync_hitbox_fields)
         f2.addRow("Хитбокс:", self.cbHitbox)
         self.spHbGroup = QSpinBox(); self.spHbGroup.setRange(0, 8)
-        f2.addRow("Hitgroup (1=Head..):", self.spHbGroup)
+        self.spHbGroup.setToolTip("0 общая, 1 голова, 2 грудь, 3 живот, 4 левая рука, 5 правая рука, 6 левая нога, 7 правая нога, 8 щит")
+        f2.addRow("Группа:", self.spHbGroup)
         self.edHbMin = QLineEdit(); self.edHbMax = QLineEdit()
-        f2.addRow("bbmin (X Y Z):", self.edHbMin); f2.addRow("bbmax (X Y Z):", self.edHbMax)
+        f2.addRow("Угол min:", self.edHbMin); f2.addRow("Угол max:", self.edHbMax)
 
         # v1.6.0 Feature 6: Live interactive 3D hitbox Center & Size sliders + Ctrl+click picking in 3D!
         hb_c_row = QHBoxLayout()
@@ -1702,7 +1748,7 @@ class SpartaMainWindow(QMainWindow):
             sp = QDoubleSpinBox(); sp.setRange(-250.0, 250.0); sp.setSingleStep(0.5); sp.setDecimals(2)
             sp.valueChanged.connect(self._on_hitbox_sliders_changed)
             hb_c_row.addWidget(sp); self.spHbCenter.append(sp)
-        f2.addRow("Центр X/Y/Z:", hb_c_row)
+        f2.addRow("Центр:", hb_c_row)
 
         hb_s_row = QHBoxLayout()
         self.spHbSize: list[QDoubleSpinBox] = []
@@ -1710,19 +1756,19 @@ class SpartaMainWindow(QMainWindow):
             sp = QDoubleSpinBox(); sp.setRange(0.5, 250.0); sp.setSingleStep(0.5); sp.setDecimals(2); sp.setValue(6.0)
             sp.valueChanged.connect(self._on_hitbox_sliders_changed)
             hb_s_row.addWidget(sp); self.spHbSize.append(sp)
-        f2.addRow("Размер X/Y/Z:", hb_s_row)
+        f2.addRow("Размер:", hb_s_row)
 
-        lblHbTip = QLabel("Совет: включите «Хитбоксы» сверху и Ctrl+клик по хитбоксу в 3D для быстрого выбора.")
-        lblHbTip.setWordWrap(True); lblHbTip.setStyleSheet("color: #9AA7B8; font-size: 11px;")
+        lblHbTip = QLabel("Включите показ хитбоксов над 3D-окном и выберите нужный мышью: Ctrl и клик.")
+        lblHbTip.setWordWrap(True); set_qss(lblHbTip, "color: #9AA7B8; font-size: 11px;")
         f2.addRow(lblHbTip)
 
-        bSaveHb = QPushButton("Сохранить хитбокс (бинарный патч)"); bSaveHb.clicked.connect(self._save_hitbox_patch)
-        bCmpHb = QPushButton("Сравнить с эталоном Steam CS 1.6 (sas.mdl)"); bCmpHb.setProperty("accent", "ok"); bCmpHb.clicked.connect(self._compare_hitboxes_cs16)
-        bFairHb = QPushButton("Честность хитбоксов & Auto-Fit (эталон CS 1.6)..."); bFairHb.setProperty("accent", "sparta"); bFairHb.clicked.connect(self._open_hitbox_fairplay_dlg)
+        bSaveHb = QPushButton("Сохранить хитбокс"); bSaveHb.setProperty("accent", "soft"); bSaveHb.clicked.connect(self._save_hitbox_patch)
+        bCmpHb = QPushButton("Сравнить с эталоном CS 1.6"); bCmpHb.setToolTip("Эталон: sas.mdl из Steam CS 1.6"); bCmpHb.clicked.connect(self._compare_hitboxes_cs16)
+        bFairHb = QPushButton("Честность и автоподгонка..."); bFairHb.clicked.connect(self._open_hitbox_fairplay_dlg)
         f2.addRow(bSaveHb); f2.addRow(bCmpHb); f2.addRow(bFairHb)
 
         # Full CS 1.6 Attachments Editor (CRUD + Live 3D XYZ Crosshair + 3D Click + 5 CS 1.6 Presets)
-        gb3 = QGroupBox("Редактор Аттачей / Attachments (макс. 4 в CS 1.6)")
+        gb3 = QGroupBox("Точки крепления, не более 4")
         f3 = QFormLayout(gb3)
         self.cbAttach = QComboBox()
         self.cbAttach.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
@@ -1730,7 +1776,7 @@ class SpartaMainWindow(QMainWindow):
         self.cbAttach.currentIndexChanged.connect(self._sync_attach_fields)
         f3.addRow("Аттач:", self.cbAttach)
 
-        self.edAttName = QLineEdit(); self.edAttName.setPlaceholderText("muzzle / shell / head_hat...")
+        self.edAttName = QLineEdit(); self.edAttName.setPlaceholderText("muzzle, shell, head_hat")
         f3.addRow("Имя:", self.edAttName)
 
         self.cbAttBone = QComboBox()
@@ -1748,31 +1794,31 @@ class SpartaMainWindow(QMainWindow):
             sp = QDoubleSpinBox(); sp.setRange(-500.0, 500.0); sp.setDecimals(2); sp.setSingleStep(0.5)
             sp.valueChanged.connect(self._preview_attach_live)
             att_xyz.addWidget(sp); self.spAttOrg.append(sp)
-        f3.addRow("X / Y / Z:", att_xyz)
+        f3.addRow("X, Y, Z:", att_xyz)
 
         row_att_act = QHBoxLayout()
-        bSaveAtt = QPushButton("Сохранить"); bSaveAtt.setProperty("accent", "sparta"); bSaveAtt.clicked.connect(self._save_attach_patch)
-        bAddAtt = QPushButton("+ Добавить"); bAddAtt.setProperty("accent", "ok"); bAddAtt.clicked.connect(self._add_attachment)
+        bSaveAtt = QPushButton("Сохранить"); bSaveAtt.setProperty("accent", "soft"); bSaveAtt.clicked.connect(self._save_attach_patch)
+        bAddAtt = QPushButton("Добавить"); bAddAtt.clicked.connect(self._add_attachment)
         bDelAtt = QPushButton("Удалить"); bDelAtt.clicked.connect(self._delete_attachment)
         row_att_act.addWidget(bSaveAtt); row_att_act.addWidget(bAddAtt); row_att_act.addWidget(bDelAtt)
         f3.addRow(row_att_act)
 
-        bPickAtt = QPushButton("Поставить кликом по 3D-модели (авто-кость + XYZ)")
+        bPickAtt = QPushButton("Указать место на модели")
         bPickAtt.clicked.connect(self._start_att_click_mode)
         f3.addRow(bPickAtt)
 
         pr_grid = QGridLayout()
         for pi, (pkey, plbl) in enumerate([
-            ("muzzle", "Дуло (#0)"),
-            ("shell", "Гильзы (#1)"),
+            ("muzzle", "Дуло"),
+            ("shell", "Гильзы"),
             ("head_hat", "Голова"),
             ("back_weapon", "Спина"),
-            ("right_hand", "П.Рука"),
+            ("right_hand", "Рука"),
         ]):
             bp = QPushButton(plbl)
             bp.clicked.connect(lambda _=False, k=pkey: self._apply_att_preset(k))
             pr_grid.addWidget(bp, pi // 3, pi % 3)
-        f3.addRow("Пресеты:", pr_grid)
+        f3.addRow("Готовые:", pr_grid)
         lay.addWidget(gb3)
         lay.addWidget(gb2)
         lay.addWidget(gb1)
@@ -1784,9 +1830,9 @@ class SpartaMainWindow(QMainWindow):
         w = QWidget(); lay = QVBoxLayout(w)
 
         # Feature 1: Live Player Mannequin & MOVETYPE_FOLLOW Accessory Fitting
-        gbMan = QGroupBox("Примерка шапок / крыльев / p_ на игроке CS 1.6")
+        gbMan = QGroupBox("Аксессуар на игроке")
         fm = QFormLayout(gbMan)
-        self.chkMannequinShow = QCheckBox("Показать манекен игрока в 3D-окне")
+        self.chkMannequinShow = QCheckBox("Показать игрока")
         self.chkMannequinShow.toggled.connect(self._toggle_mannequin)
         fm.addRow(self.chkMannequinShow)
 
@@ -1810,7 +1856,7 @@ class SpartaMainWindow(QMainWindow):
         fm.addRow("Кость:", self.cbMannequinBone)
 
         self.cbMannequinPose = QComboBox()
-        for pk, pl in [("idle", "Стоит (idle)"), ("run", "Бежит (run)"), ("crouch_idle", "Сидит (crouch)")]:
+        for pk, pl in [("idle", "Стоит"), ("run", "Бежит"), ("crouch_idle", "Сидит")]:
             self.cbMannequinPose.addItem(pl, pk)
         self.cbMannequinPose.currentIndexChanged.connect(self._update_mannequin_pose)
         fm.addRow("Поза:", self.cbMannequinPose)
@@ -1818,7 +1864,7 @@ class SpartaMainWindow(QMainWindow):
         self.slMannequinAlpha = QSlider(Qt.Orientation.Horizontal)
         self.slMannequinAlpha.setRange(20, 100); self.slMannequinAlpha.setValue(82)
         self.slMannequinAlpha.valueChanged.connect(lambda v: self.viewport.set_mannequin_alpha(v / 100.0))
-        fm.addRow("Прозр. игрока:", self.slMannequinAlpha)
+        fm.addRow("Видимость:", self.slMannequinAlpha)
 
         def _man_vec(vals, lo, hi, step):
             hb = QHBoxLayout()
@@ -1831,44 +1877,45 @@ class SpartaMainWindow(QMainWindow):
 
         hm_t, self.spManT = _man_vec([0.0, 0.0, 0.0], -100.0, 100.0, 0.5)
         hm_r, self.spManR = _man_vec([0.0, 0.0, 0.0], -180.0, 180.0, 5.0)
-        fm.addRow("Сдвиг X/Y/Z:", hm_t); fm.addRow("Поворот °:", hm_r)
+        fm.addRow("Сдвиг:", hm_t); fm.addRow("Поворот, °:", hm_r)
         self.spManScale = QDoubleSpinBox(); self.spManScale.setRange(0.05, 5.0); self.spManScale.setValue(1.0); self.spManScale.setSingleStep(0.05)
         self.spManScale.valueChanged.connect(self._update_mannequin_live)
         fm.addRow("Масштаб:", self.spManScale)
 
-        bBakeMan = QPushButton("Запечь на кость игрока (.mdl MOVETYPE_FOLLOW)")
+        bBakeMan = QPushButton("Сохранить посадку в .mdl")
+        bBakeMan.setToolTip("Модель закрепляется на кости игрока через MOVETYPE_FOLLOW")
         bBakeMan.setProperty("accent", "sparta")
         bBakeMan.clicked.connect(self._bake_mannequin_accessory)
         fm.addRow(bBakeMan)
         lay.addWidget(gbMan)
 
         # Feature 3: First-Person Viewmodel Master (Crosshair, 4:3/16:9, $origin, LH <-> RH)
-        gbVm = QGroupBox("Мастер v_-оружия (1-е лицо, прицел, $origin, LH ↔ RH)")
+        gbVm = QGroupBox("Оружие от первого лица")
         fv = QFormLayout(gbVm)
         row_hud = QHBoxLayout()
-        self.chkFpvCrosshair = QCheckBox("Прицел CS 1.6")
+        self.chkFpvCrosshair = QCheckBox("Прицел")
         self.chkFpvCrosshair.toggled.connect(lambda v: self._set_vp("show_cs16_crosshair", v))
         self.cbFpvGuide = QComboBox()
-        for gk, gl in [("off", "Рамка: Выкл"), ("4:3", "Рамка 4:3"), ("16:9", "Рамка 16:9")]:
+        for gk, gl in [("off", "Без рамки"), ("4:3", "Рамка 4:3"), ("16:9", "Рамка 16:9")]:
             self.cbFpvGuide.addItem(gl, gk)
         self.cbFpvGuide.currentIndexChanged.connect(lambda: self._set_vp("fpv_aspect_guide", self.cbFpvGuide.currentData()))
         row_hud.addWidget(self.chkFpvCrosshair); row_hud.addWidget(self.cbFpvGuide)
         fv.addRow(row_hud)
 
-        bFpvEnter = QPushButton("Вид «1-е лицо» (FPV) + Прицел")
+        bFpvEnter = QPushButton("Показать из глаз игрока")
         bFpvEnter.clicked.connect(self._enter_viewmodel_fpv)
         fv.addRow(bFpvEnter)
 
         row_fov = QHBoxLayout()
         self.cbFpvFov = QComboBox()
-        for fv_v, fv_lbl in [(74.0, "FOV 74° (GoldSrc)"), (90.0, "FOV 90° (CS 1.6)"), (105.0, "FOV 105° (Wide)")]:
+        for fv_v, fv_lbl in [(74.0, "74° GoldSrc"), (90.0, "90° CS 1.6"), (105.0, "105° широкий")]:
             self.cbFpvFov.addItem(fv_lbl, fv_v)
         self.cbFpvFov.currentIndexChanged.connect(lambda: self.viewport.set_fpv_fov(float(self.cbFpvFov.currentData() or 74.0)))
-        self.chkFpvLeftHand = QCheckBox("cl_righthand 0")
-        self.chkFpvLeftHand.setToolTip("Мгновенный предпросмотр левой руки в 1-м лице без перекомпиляции")
+        self.chkFpvLeftHand = QCheckBox("В левой руке")
+        self.chkFpvLeftHand.setToolTip("Как при cl_righthand 0")
         self.chkFpvLeftHand.toggled.connect(self.viewport.set_fpv_left_hand)
         row_fov.addWidget(self.cbFpvFov, 1); row_fov.addWidget(self.chkFpvLeftHand)
-        fv.addRow("Обзор / Рука:", row_fov)
+        fv.addRow("Обзор:", row_fov)
 
         hv_o = QHBoxLayout()
         self.spVmOff: list[QDoubleSpinBox] = []
@@ -1876,51 +1923,51 @@ class SpartaMainWindow(QMainWindow):
             sp = QDoubleSpinBox(); sp.setRange(-40.0, 40.0); sp.setSingleStep(0.25); sp.setValue(0.0)
             sp.valueChanged.connect(self._update_viewmodel_live)
             hv_o.addWidget(sp); self.spVmOff.append(sp)
-        fv.addRow("Сдвиг X/Y/Z:", hv_o)
+        fv.addRow("Сдвиг:", hv_o)
 
         self.spVmYaw = QDoubleSpinBox(); self.spVmYaw.setRange(-180.0, 180.0); self.spVmYaw.setSingleStep(1.0); self.spVmYaw.setValue(0.0)
         self.spVmYaw.valueChanged.connect(self._update_viewmodel_live)
-        fv.addRow("Поворот Yaw °:", self.spVmYaw)
+        fv.addRow("Поворот, °:", self.spVmYaw)
 
         row_vm_act = QHBoxLayout()
-        bBakeVm = QPushButton("Запечь $origin в .mdl")
-        bBakeVm.setProperty("accent", "ok")
+        bBakeVm = QPushButton("Сохранить положение")
+        bBakeVm.setProperty("accent", "soft")
+        bBakeVm.setToolTip("Записать $origin в .mdl")
         bBakeVm.clicked.connect(lambda: self._bake_viewmodel_origin(False))
-        bMirrorVm = QPushButton("Зеркало руки (LH ↔ RH)")
-        bMirrorVm.setProperty("accent", "sparta")
+        bMirrorVm = QPushButton("Отразить руку")
+        bMirrorVm.setToolTip("Сделать модель для другой руки")
         bMirrorVm.clicked.connect(lambda: self._bake_viewmodel_origin(True))
         row_vm_act.addWidget(bBakeVm); row_vm_act.addWidget(bMirrorVm)
         fv.addRow(row_vm_act)
         lay.addWidget(gbVm)
 
-        gb1 = QGroupBox("Замена рук и перчаток (v_ оружие)")
+        gb1 = QGroupBox("Руки и перчатки")
         f1 = QFormLayout(gb1)
         h1 = QHBoxLayout()
-        self.edDonorHands = QLineEdit(); self.edDonorHands.setPlaceholderText("Донорская модель рук/перчаток (.mdl)...")
+        self.edDonorHands = QLineEdit(); self.edDonorHands.setPlaceholderText("Модель с нужными руками")
         bH = QPushButton("..."); bH.clicked.connect(self._pick_donor_hands)
         h1.addWidget(self.edDonorHands, 1); h1.addWidget(bH)
-        f1.addRow("Донор рук:", h1)
+        f1.addRow("Откуда взять:", h1)
         self.spHandScale = QDoubleSpinBox(); self.spHandScale.setRange(0.2, 3.0); self.spHandScale.setValue(1.0); self.spHandScale.setSingleStep(0.05)
-        f1.addRow("Масштаб оружия:", self.spHandScale)
-        bSwap = QPushButton("Заменить руки / перчатки на текущей модели"); bSwap.setProperty("accent", "sparta"); bSwap.clicked.connect(self._run_hands_swap)
+        f1.addRow("Масштаб:", self.spHandScale)
+        bSwap = QPushButton("Заменить руки"); bSwap.setProperty("accent", "soft"); bSwap.clicked.connect(self._run_hands_swap)
         f1.addRow(bSwap)
         lay.addWidget(gb1)
 
-        gb2 = QGroupBox("Спец-инструменты CS 1.6")
-        vl = QVBoxLayout(gb2)
-        bMatFx = QPushButton("Мастер материалов ({masked} / Chrome / Fullbright)..."); bMatFx.setProperty("accent", "sparta"); bMatFx.clicked.connect(self._open_material_master_dlg)
-        bInspect = QPushButton("Мастер осмотра (Inspect) & Перенос анимаций..."); bInspect.setProperty("accent", "sparta"); bInspect.clicked.connect(self._open_inspect_anim_dlg)
-        bPort3d = QPushButton("Мастер порта CS:GO / Sketchfab (PBR → CS 1.6 .mdl)..."); bPort3d.setProperty("accent", "sparta"); bPort3d.clicked.connect(self._open_modern_port_dlg)
-        bLayFlat = QPushButton("Положить w_-модель плашмя на пол (Z = 0)"); bLayFlat.setProperty("accent", "ok"); bLayFlat.clicked.connect(self._auto_lay_w_flat)
-        bVpw = QPushButton("Мастер генерации комплекта v_ / p_ / w_..."); bVpw.setProperty("accent", "ok"); bVpw.clicked.connect(self._open_vpw_wizard)
-        bSpr = QPushButton("SPR-менеджер (.spr и HUD weapon_*.txt)..."); bSpr.setProperty("accent", "sparta"); bSpr.clicked.connect(self._open_spr_dlg)
-        bCmpSide = QPushButton("Сравнить модели рядом (Side-by-Side)..."); bCmpSide.clicked.connect(lambda: self._dlg_compare_model("side_by_side"))
-        bCmpGhost = QPushButton("Наложить оригинал (Ghost Overlay)..."); bCmpGhost.clicked.connect(lambda: self._dlg_compare_model("ghost_overlay"))
-        bCmpClr = QPushButton("Убрать модель сравнения"); bCmpClr.clicked.connect(lambda: self.viewport.set_compare_models([]))
-        bHlmv = QPushButton("Открыть текущую модель в HLMV"); bHlmv.clicked.connect(lambda: self._launch_ext("hlmv"))
-        bHlam = QPushButton("Открыть текущую модель в HLAM"); bHlam.clicked.connect(lambda: self._launch_ext("hlam"))
-        for b in (bMatFx, bInspect, bPort3d, bLayFlat, bVpw, bSpr, bCmpSide, bCmpGhost, bCmpClr, bHlmv, bHlam):
-            vl.addWidget(b)
+        gb2 = QGroupBox("Сравнение и внешние программы")
+        grid = QGridLayout(gb2)
+        for i, (text, tip, slot) in enumerate((
+            ("Поставить рядом...", "Вторая модель рядом с текущей", lambda: self._dlg_compare_model("side_by_side")),
+            ("Наложить...", "Вторая модель полупрозрачно поверх текущей", lambda: self._dlg_compare_model("ghost_overlay")),
+            ("Убрать сравнение", "Оставить только текущую модель", lambda: self.viewport.set_compare_models([])),
+            ("Положить w_ на пол", "Повернуть модель оружия плашмя, Z = 0", self._auto_lay_w_flat),
+            ("Открыть в HLMV", "Half-Life Model Viewer", lambda: self._launch_ext("hlmv")),
+            ("Открыть в HLAM", "Half-Life Asset Manager", lambda: self._launch_ext("hlam")),
+        )):
+            b = QPushButton(text)
+            b.setToolTip(tip)
+            b.clicked.connect(lambda _checked=False, fn=slot: fn())
+            grid.addWidget(b, i // 2, i % 2)
         lay.addWidget(gb2)
         lay.addStretch(1)
         return w
@@ -1928,7 +1975,7 @@ class SpartaMainWindow(QMainWindow):
     # --- Tab 9: Smart GoldSrc Validator (Section 18) ---
     def _build_tab_validator(self) -> QWidget:
         w = QWidget(); lay = QVBoxLayout(w)
-        gb = QGroupBox("Умный валидатор GoldSrc (Проверить и исправить)")
+        gb = QGroupBox("Результат")
         vl = QVBoxLayout(gb)
         self.cbValProfile = QComboBox()
         for k, v in COMPATIBILITY_PROFILES.items():
@@ -1937,23 +1984,24 @@ class SpartaMainWindow(QMainWindow):
         vl.addWidget(self.cbValProfile)
 
         hb = QHBoxLayout()
-        bCheck = QPushButton("Проверить модель"); bCheck.setProperty("accent", "sparta"); bCheck.clicked.connect(self._refresh_validator)
-        bFix = QPushButton("Авто-исправить проблемы"); bFix.setProperty("accent", "ok"); bFix.clicked.connect(self._auto_fix_model)
+        bCheck = QPushButton("Проверить"); bCheck.clicked.connect(self._refresh_validator)
+        bFix = QPushButton("Исправить"); bFix.setProperty("accent", "ok"); bFix.clicked.connect(self._auto_fix_model)
         hb.addWidget(bCheck); hb.addWidget(bFix)
         vl.addLayout(hb)
 
-        bDoctor = QPushButton("Доктор MDL ($bbox / anti-decompile / >2048 / *T.mdl)...")
-        bDoctor.setProperty("accent", "sparta")
+        bDoctor = QPushButton("Починить модель...")
         bDoctor.clicked.connect(self._open_mdl_doctor_dlg)
-        vl.addWidget(bDoctor)
 
-        bDiff = QPushButton("Глубокий Diff-инспектор двух .mdl (Оригинал vs Мод)...")
-        bDiff.setProperty("accent", "ok")
-        bDiff.clicked.connect(self._open_mdl_diff_dlg)
-        vl.addWidget(bDiff)
-
+        bDiff = QPushButton("Сравнить два файла...")
+        bDiff.clicked.connect(lambda: self._open_mdl_diff_dlg())
         self.listValid = QListWidget()
+        self.listValid.setWordWrap(True)
+        self.listValid.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         vl.addWidget(self.listValid, 1)
+        more = QHBoxLayout()
+        more.addWidget(bDoctor)
+        more.addWidget(bDiff)
+        vl.addLayout(more)
         lay.addWidget(gb, 1)
         return w
 
@@ -1962,81 +2010,77 @@ class SpartaMainWindow(QMainWindow):
         w = QWidget(); lay = QVBoxLayout(w)
         lay.setSpacing(6)
 
-        gb1 = QGroupBox("1. Декомпиляция MDL и проект QC")
+        gb1 = QGroupBox("1. Разобрать модель")
         vl1 = QVBoxLayout(gb1)
         row_d1 = QHBoxLayout()
-        bDecDir = QPushButton("📂 Декомпил. в папку...")
-        bDecDir.setProperty("accent", "sparta")
-        bDecDir.setToolTip("Распаковать открытую модель .mdl в выбранную папку (QC + SMD + anims + BMP)")
+        bDecDir = QPushButton("📂 В папку...")
+        bDecDir.setToolTip("Распаковать открытую модель .mdl в выбранную папку (QC, SMD, анимации и BMP)")
         bDecDir.clicked.connect(self._decompile_to_folder)
-        bOpenQc = QPushButton("📄 Открыть .qc...")
+        bOpenQc = QPushButton("📄 Открыть QC...")
         bOpenQc.setToolTip("Открыть любой существующий .qc файл с диска для редактирования и компиляции в .mdl")
         bOpenQc.clicked.connect(self._open_external_qc)
         row_d1.addWidget(bDecDir); row_d1.addWidget(bOpenQc)
         vl1.addLayout(row_d1)
 
         row_d2 = QHBoxLayout()
-        bDecQuick = QPushButton("Быстрая декомпил.")
+        bDecQuick = QPushButton("⚡ Быстро")
+        bDecQuick.setToolTip("Разобрать во временную папку программы")
         bDecQuick.clicked.connect(self._decompile_to_qc)
-        bOpenFolder = QPushButton("📁 Папка QC")
+        bOpenFolder = QPushButton("📁 Папка")
         bOpenFolder.clicked.connect(self._open_qc_folder)
-        bReloadQc = QPushButton("↻ Перечитать")
+        bReloadQc = QPushButton("🔄 Обновить")
         bReloadQc.clicked.connect(self._reload_qc_from_disk)
         row_d2.addWidget(bDecQuick); row_d2.addWidget(bOpenFolder); row_d2.addWidget(bReloadQc)
         vl1.addLayout(row_d2)
 
-        self.lblQcInfo = QLabel("QC не открыт — декомпилируйте модель или откройте .qc")
+        self.lblQcInfo = QLabel("QC не открыт. Разберите модель или откройте готовый файл .qc")
         self.lblQcInfo.setWordWrap(True)
-        self.lblQcInfo.setStyleSheet("color: #E8C067; font-size: 11px;")
+        set_qss(self.lblQcInfo, "color: #E8C067; font-size: 11px;")
         vl1.addWidget(self.lblQcInfo)
         lay.addWidget(gb1)
 
-        gbAdd = QGroupBox("2. Добавить суб-модели (pev_body) и скины (pev_skin)")
+        gbAdd = QGroupBox("2. Добавить части и скины")
         vl_add = QVBoxLayout(gbAdd)
         row_b = QHBoxLayout()
-        bAddSub = QPushButton("+ Суб-модель (pev_body)")
-        bAddSub.setProperty("accent", "ok")
+        bAddSub = QPushButton("➕ Сабмодель")
         bAddSub.setToolTip("Добавить .smd или .mdl как новую суб-модель ($bodygroup / pev_body) прямо в QC")
         bAddSub.clicked.connect(self._qc_add_submodel)
-        bAddBlank = QPushButton("+ blank")
+        bAddBlank = QPushButton("Пустая")
         bAddBlank.setToolTip("Добавить пустую суб-модель 'blank' в $bodygroup (чтобы скрывать часть через pev_body)")
         bAddBlank.clicked.connect(self._qc_add_blank_submodel)
         row_b.addWidget(bAddSub, 3); row_b.addWidget(bAddBlank, 1)
         vl_add.addLayout(row_b)
 
-        bAddSkin = QPushButton("+ Скин-текстуру (pev_skin / $texturegroup)")
-        bAddSkin.setProperty("accent", "ok")
+        bAddSkin = QPushButton("➕ Текстура скина")
         bAddSkin.setToolTip("Добавить новый скин из PNG/BMP/TGA/JPG — автоконвертация в 8-bit GoldSrc BMP и запись в $texturegroup")
         bAddSkin.clicked.connect(self._qc_add_skin_family)
         vl_add.addWidget(bAddSkin)
         lay.addWidget(gbAdd)
 
-        gbComp = QGroupBox("3. Редактор QC и обратная компиляция в .mdl")
+        gbComp = QGroupBox("3. Изменить и собрать")
         vl_c = QVBoxLayout(gbComp)
         self.edQc = QPlainTextEdit(); self.edQc.setMinimumHeight(180)
         vl_c.addWidget(self.edQc)
 
         row_c = QHBoxLayout()
-        bComp = QPushButton("⚙ Скомпилировать → 3D")
-        bComp.setProperty("accent", "sparta")
+        bComp = QPushButton("Собрать и открыть")
+        bComp.setProperty("accent", "ok")
         bComp.setToolTip("Сохранить .qc, скомпилировать в .mdl и сразу открыть результат в 3D-окне")
         bComp.clicked.connect(self._compile_from_qc)
-        bCompSave = QPushButton("💾 Собрать в .mdl...")
+        bCompSave = QPushButton("Собрать в файл...")
         bCompSave.setToolTip("Скомпилировать .qc и сохранить готовый .mdl в выбранную папку")
         bCompSave.clicked.connect(self._compile_qc_save_as)
         row_c.addWidget(bComp); row_c.addWidget(bCompSave)
         vl_c.addLayout(row_c)
         lay.addWidget(gbComp)
 
-        gb2 = QGroupBox("4. Интеграция с AMXX 1.10 и ReAPI")
+        gb2 = QGroupBox("4. Для сервера")
         vl2 = QVBoxLayout(gb2)
-        bGenSma = QPushButton("Генератор плагина AMXX 1.10 + ReAPI (.sma + компиляция)...")
-        bGenSma.setProperty("accent", "sparta")
+        bGenSma = QPushButton("Генератор плагина AMXX...")
         bGenSma.clicked.connect(self._open_amxx_gen_dlg)
-        bExpAmxx = QPushButton("Экспорт TXT / JSON / CSV / Pawn .inc")
-        bExpAmxx.setProperty("accent", "ok")
+        bExpAmxx = QPushButton("Список для плагинов: TXT, JSON, CSV, .inc")
         bExpAmxx.clicked.connect(self._dlg_export_amxx_all)
-        bExpTree = QPushButton("Собрать папку cstrike/models + FastDL")
+        bExpTree = QPushButton("Папка cstrike/models и FastDL")
         bExpTree.clicked.connect(self._export_single_server_tree)
         vl2.addWidget(bGenSma); vl2.addWidget(bExpAmxx); vl2.addWidget(bExpTree)
         lay.addWidget(gb2)
@@ -2050,99 +2094,133 @@ class SpartaMainWindow(QMainWindow):
     def _build_bottom_dock(self) -> None:
         self.bottomDock = QDockWidget(tr("dock_timeline"), self)
         self.bottomDock.setObjectName("BottomTimelineDock")
+        self.bottomDock.setFeatures(QDockWidget.DockWidgetFeature.NoDockWidgetFeatures)
+        self.bottomDock.setTitleBarWidget(QWidget())
         w = QWidget()
+        w.setObjectName("Surface")
+        w.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         lay = QVBoxLayout(w)
-        lay.setContentsMargins(8, 5, 8, 5)
-        lay.setSpacing(5)
+        lay.setContentsMargins(10, 7, 10, 7)
+        lay.setSpacing(7)
 
-        row1 = QHBoxLayout()
+        bar = AdaptiveRow("bare")
+        row1 = bar.row
+        row1.setContentsMargins(0, 0, 0, 0)
         row1.setSpacing(6)
         self.cbSeq = QComboBox()
         self.cbSeq.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.cbSeq.setMinimumContentsLength(14)
-        self.cbSeq.setMinimumWidth(165)
+        self.cbSeq.setMinimumContentsLength(9)
+        self.cbSeq.setMaximumWidth(260)
+        self.cbSeq.setSizePolicy(QtWidgets.QSizePolicy.Policy.Expanding, QtWidgets.QSizePolicy.Policy.Fixed)
+        self.cbSeq.setToolTip("Анимация модели")
         self.cbSeq.currentIndexChanged.connect(self._on_seq_changed)
 
-        self.btnPlay = QPushButton(" Пауза")
-        self.btnPlay.setIcon(get_icon("pause", "#F6C85A", 14, "#F6C85A"))
-        self.btnPlay.setMinimumWidth(78)
-        self.btnPlay.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btnPlay.clicked.connect(self._toggle_play)
+        def tool(icon: str, tip: str, slot) -> QToolButton:
+            b = QToolButton()
+            b.setIcon(get_icon(icon, size=16))
+            b.setToolTip(tip)
+            b.setAccessibleName(tip)
+            b.clicked.connect(lambda _checked=False: slot())
+            return b
 
-        bPrev = QPushButton("-1")
-        bPrev.setProperty("accent", "ghost")
-        bPrev.setFixedWidth(32)
-        bPrev.setToolTip("Предыдущий кадр")
-        bPrev.clicked.connect(lambda: self._step_frame(-1))
-
-        bNext = QPushButton("+1")
-        bNext.setProperty("accent", "ghost")
-        bNext.setFixedWidth(32)
-        bNext.setToolTip("Следующий кадр")
-        bNext.clicked.connect(lambda: self._step_frame(1))
-
-        self.slFrame = QSlider(Qt.Orientation.Horizontal); self.slFrame.setRange(0, 1)
+        self.btnPlay = tool("pause", "Пауза", self._toggle_play)
+        self.slFrame = QSlider(Qt.Orientation.Horizontal)
+        self.slFrame.setRange(0, 1)
+        self.slFrame.setMinimumWidth(80)
         self.slFrame.sliderMoved.connect(self._on_scrub)
         self.lblFrame = QLabel("0 / 0")
-        self.lblFrame.setStyleSheet("color: #9EB0CA; font-weight: 600; min-width: 44px;")
+        self.lblFrame.setProperty("role", "muted")
+        self.lblFrame.setMinimumWidth(58)
+        self.lblFrame.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.cbSpeed = QComboBox()
         for sp in (0.25, 0.5, 1.0, 1.5, 2.0):
-            self.cbSpeed.addItem(f"{sp}x", sp)
+            self.cbSpeed.addItem(f"{sp:g}×", sp)
         self.cbSpeed.setCurrentIndex(2)
+        self.cbSpeed.setToolTip("Скорость воспроизведения")
         self.cbSpeed.currentIndexChanged.connect(lambda: setattr(self.viewport, "anim_speed", float(self.cbSpeed.currentData())))
+        self.btnToggleTimelineDetails = self._toggle_button("Правка и журнал", "sliders", "Частота кадров, обрезка, события и журнал программы")
+        self.btnToggleTimelineDetails.toggled.connect(self._toggle_timeline_details)
 
-        self.btnToggleTimelineDetails = QPushButton(" Лог")
-        self.btnToggleTimelineDetails.setIcon(get_icon("log", "#A6B7D0", 14, "#F0BA49"))
-        self.btnToggleTimelineDetails.setCheckable(True)
-        self.btnToggleTimelineDetails.setProperty("accent", "ghost")
-        self.btnToggleTimelineDetails.setToolTip("Показать / скрыть FPS, обрезку анимации, события WAV и журнал")
-        self.btnToggleTimelineDetails.clicked.connect(self._toggle_timeline_details)
-
-        row1.addWidget(self.cbSeq)
+        row1.addWidget(self.cbSeq, 1)
+        row1.addWidget(tool("prev", "Предыдущий кадр", lambda: self._step_frame(-1)))
         row1.addWidget(self.btnPlay)
-        row1.addWidget(bPrev)
-        row1.addWidget(bNext)
-        row1.addWidget(self.slFrame, 1)
+        row1.addWidget(tool("next", "Следующий кадр", lambda: self._step_frame(1)))
+        row1.addWidget(self.slFrame, 2)
         row1.addWidget(self.lblFrame)
-        row1.addWidget(self.cbSpeed)
-        row1.addWidget(self.btnToggleTimelineDetails)
-        lay.addLayout(row1)
+        bar.add_optional(self.cbSpeed)
+        bar.add_flex(self.btnToggleTimelineDetails)
+        lay.addWidget(bar)
 
-        self._timeline_row2_widget = QWidget()
-        row2 = QHBoxLayout(self._timeline_row2_widget)
-        row2.setContentsMargins(0, 2, 0, 0)
-        row2.setSpacing(6)
-        self.spSeqFps = QDoubleSpinBox(); self.spSeqFps.setRange(1.0, 200.0); self.spSeqFps.setValue(30.0)
-        self.chkSeqLoop = QCheckBox("Loop")
-        self.spTrimA = QSpinBox(); self.spTrimA.setRange(0, 5000); self.spTrimA.setPrefix("От: ")
-        self.spTrimB = QSpinBox(); self.spTrimB.setRange(0, 5000); self.spTrimB.setPrefix("До: ")
-        bSaveAnim = QPushButton("Применить FPS / Loop / Обрезку")
+        self.spSeqFps = QDoubleSpinBox()
+        self.spSeqFps.setRange(1.0, 200.0)
+        self.spSeqFps.setDecimals(1)
+        self.spSeqFps.setValue(30.0)
+        self.spSeqFps.setSuffix(" к/с")
+        self.spSeqFps.setToolTip("Частота кадров анимации")
+        self.chkSeqLoop = QCheckBox("Повтор")
+        self.chkSeqLoop.setToolTip("Зациклить анимацию (loop)")
+        self.spTrimA, self.spTrimB = QSpinBox(), QSpinBox()
+        for sp, prefix, tip in ((self.spTrimA, "с ", "Первый кадр после обрезки"), (self.spTrimB, "по ", "Последний кадр после обрезки")):
+            sp.setRange(1, 5000)          # counted from 1, like the frame counter next to the timeline
+            sp.setPrefix(prefix)
+            sp.setToolTip(tip)
+        bSaveAnim = QPushButton("Применить")
+        bSaveAnim.setToolTip("Записать частоту, повтор и обрезку в модель")
         bSaveAnim.clicked.connect(self._apply_anim_edit)
-        self.chkAnimSound = QCheckBox("Звук WAV")
-        self.chkAnimSound.setToolTip("Проигрывать CS 1.6 WAV-звуки (event 5004) синхронно с анимацией")
-        self.btnSeqEvents = QPushButton("События / Звуки (0)")
-        self.btnSeqEvents.setProperty("accent", "sparta")
-        self.btnSeqEvents.setToolTip("Редактор событий анимации (event 5004 / 5001 / 5011), прослушка WAV и автозамена на стандартные звуки CS 1.6")
+        self.chkAnimSound = QCheckBox("Звук")
+        self.chkAnimSound.setToolTip("Проигрывать звуки WAV (event 5004) вместе с анимацией")
+        self.btnSeqEvents = QPushButton("События: 0")
+        self.btnSeqEvents.setToolTip("События анимации 5004, 5001 и 5011, прослушивание и замена звуков")
         self.btnSeqEvents.clicked.connect(self._open_seq_events_dlg)
-        row2.addWidget(QLabel("FPS:")); row2.addWidget(self.spSeqFps); row2.addWidget(self.chkSeqLoop)
-        row2.addWidget(self.spTrimA); row2.addWidget(self.spTrimB); row2.addWidget(bSaveAnim)
-        row2.addWidget(self.chkAnimSound); row2.addWidget(self.btnSeqEvents); row2.addStretch(1)
+        self._timeline_row2_widget = WrapRow(
+            [self.spSeqFps, self.chkSeqLoop, self.spTrimA, self.spTrimB, bSaveAnim], [self.chkAnimSound, self.btnSeqEvents]
+        )
         lay.addWidget(self._timeline_row2_widget)
 
         self.consoleLog = QPlainTextEdit()
         self.consoleLog.setReadOnly(True)
-        self.consoleLog.setMinimumHeight(42)
-        self.consoleLog.setMaximumHeight(68)
-        lay.addWidget(self.consoleLog)
+        self.consoleLog.setMinimumHeight(56)
+        self.consoleLog.setPlaceholderText("Здесь появятся сообщения программы")
+        lay.addWidget(self.consoleLog, 1)
 
         self.bottomDock.setWidget(w)
         self.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, self.bottomDock)
+
+    def createPopupMenu(self):
+        """No stock right-click menu on panels: visibility is controlled from the View menu."""
+        return None
+
+    def _say(self, text: str) -> None:
+        """Status bar message in the studio tone: no pictograms, no exclamation marks."""
+        clean = re.sub(r"!+(?=\s|\)|$)", ".", split_emoji(str(text))[1]).replace(").", ").")
+        self.status.showMessage(re.sub(r"\.\)$", ")", clean))
+
+    def on_theme_changed(self) -> None:
+        if self.mdl is not None:
+            self._refresh_validator()
+            self._show_vertex_metric()
+
+    def _show_vertex_metric(self) -> None:
+        max_v, _ = self.mdl.max_submodel_vertices()
+        self._metricVerts.setText(f"{max_v} / 2048")
+        set_qss(self._metricVerts, "color: @red;" if max_v > 2048 else "color: @text;")
+
+    def _show_play_state(self) -> None:
+        playing = self.viewport.anim_playing
+        self.btnPlay.setIcon(get_icon("pause" if playing else "play", size=16))
+        self.btnPlay.setToolTip("Пауза" if playing else "Воспроизвести")
 
     def _toggle_timeline_details(self, checked: bool = False) -> None:
         show = bool(checked)
         self._timeline_row2_widget.setVisible(show)
         self.consoleLog.setVisible(show)
-        self.resizeDocks([self.bottomDock], [156 if show else 68], Qt.Orientation.Vertical)
+        w = self.bottomDock.widget()
+        w.layout().activate()
+        h = w.minimumSizeHint().height()
+        # Without details the timeline is exactly one row high; with them the log can be stretched
+        self.bottomDock.setMinimumHeight(0 if show else h)
+        self.bottomDock.setMaximumHeight(420 if show else h)
+        self.resizeDocks([self.bottomDock], [max(h, 170) if show else h], Qt.Orientation.Vertical)
 
     # ------------------------------------------------------------------
     # Background Runner Helper
@@ -2167,7 +2245,7 @@ class SpartaMainWindow(QMainWindow):
         try:
             on_ok(result)
         except Exception as exc:
-            QMessageBox.critical(self, "Ошибка", str(exc))
+            QMessageBox.critical(self, "Ошибка", friendly_error(exc))
 
     def _fail_async(self, err: str) -> None:
         if self._busy_dlg:
@@ -2183,8 +2261,14 @@ class SpartaMainWindow(QMainWindow):
     def dragEnterEvent(self, e: QDragEnterEvent) -> None:
         if e.mimeData().hasUrls():
             e.acceptProposedAction()
+            self._homePage.set_drop_active(True)
+
+    def dragLeaveEvent(self, e) -> None:
+        self._homePage.set_drop_active(False)
+        super().dragLeaveEvent(e)
 
     def dropEvent(self, e: QDropEvent) -> None:
+        self._homePage.set_drop_active(False)
         urls = e.mimeData().urls()
         if urls:
             p = urls[0].toLocalFile()
@@ -2230,6 +2314,8 @@ class SpartaMainWindow(QMainWindow):
         try:
             p = Path(path)
             suf = p.suffix.lower()
+            if suf in (".spr", ".bsp", ".wav", ".mp3", ".m4a", ".wma", ".ogg", ".flac", ".aac", ".wad") and p.is_file():
+                self._remember_file(p)
             if suf == ".spr" and p.is_file():
                 self._open_spr_dlg(str(p))
                 return
@@ -2243,6 +2329,8 @@ class SpartaMainWindow(QMainWindow):
                 self._open_wad_dlg(str(p))
                 return
             det = detect_file_format(p)
+            if det.supported and p.is_file():
+                self._remember_file(p)
             if det.kind == "s3dproj":
                 self._open_project_file(str(p))
                 return
@@ -2279,8 +2367,8 @@ class SpartaMainWindow(QMainWindow):
             mdl = parse_mdl(path, decode_animations=True)
         except Exception as exc:
             log_p = self._record_error(f"parse_mdl({path})", exc)
-            extra = f"\n\nЛог ошибки: {log_p}" if log_p else ""
-            QMessageBox.critical(self, "Ошибка открытия MDL", f"{exc}{extra}")
+            extra = f"\n\nЖурнал ошибки: {log_p}" if log_p else ""
+            QMessageBox.critical(self, "Ошибка открытия MDL", f"{friendly_error(exc)}{extra}")
             return
 
         # Auto-redirect external texture-only *T.mdl files to their sibling main .mdl
@@ -2302,6 +2390,7 @@ class SpartaMainWindow(QMainWindow):
 
         try:
             self.mdl = mdl
+            self.setWindowTitle(f"{mdl.path.name} — {APP_NAME}")
             if is_new_source:
                 self.viewport.set_ref_hitbox_overlay([])
                 self.viewport.selected_hitbox_idx = -1
@@ -2339,7 +2428,9 @@ class SpartaMainWindow(QMainWindow):
                 self.centerStack.setCurrentIndex(1)
             self.viewport.set_primary_model(mdl, preserve_camera=preserve_camera)
             self._sync_all_ui_from_mdl()
-            self._log(f"Открыта модель {mdl.path.name} ({mdl.total_triangles()} tris, {len(mdl.sequences)} anims) за {elapsed_ms:.1f} мс")
+            self._focus_vp = False
+            self._sync_shell()
+            self._log(f"Открыта модель {mdl.path.name} ({mdl.total_triangles()} полиг., анимаций: {len(mdl.sequences)}) за {elapsed_ms:.1f} мс")
             if mdl.parse_issues:
                 self._log("Замечания парсера: " + " | ".join(mdl.parse_issues[:3]))
             if mdl.total_triangles() == 0:
@@ -2353,7 +2444,7 @@ class SpartaMainWindow(QMainWindow):
                     )
                 else:
                     self._log("ВНИМАНИЕ: в модели 0 треугольников (пустая геометрия).")
-            self.status.showMessage(f"{mdl.path.name} | {mdl.model_role()} | {mdl.file_size / 1024:.1f} КБ")
+            self._say(f"{mdl.path.name} | {mdl.model_role()} | {mdl.file_size / 1024:.1f} КБ")
         except Exception as exc:
             log_p = self._record_error(f"_load_mdl({path})", exc)
             extra = f"\n\nЛог ошибки: {log_p}" if log_p else ""
@@ -2363,20 +2454,17 @@ class SpartaMainWindow(QMainWindow):
         m = self.mdl
         if m is None:
             return
-        max_v, _ = m.max_submodel_vertices()
         self.lblModelInfo.setText(m.path.name)
         if hasattr(self, "lblModelRoleBadge"):
             self.lblModelRoleBadge.setText(m.model_role())
         if hasattr(self, "_metricTris"):
             self._metricTris.setText(f"{m.total_triangles():,}".replace(",", " "))
-            v_col = "#FF6B6B" if max_v > 2048 else "#EAF1FC"
-            self._metricVerts.setStyleSheet(f"color: {v_col}; font-size: 12px; font-weight: 700; background: transparent;")
-            self._metricVerts.setText(f"{max_v} / 2048")
+            self._show_vertex_metric()
             self._metricAnims.setText(str(len(m.sequences)))
             kb = m.file_size / 1024.0
             self._metricSize.setText(f"{kb / 1024.0:.2f} МБ" if kb >= 1024.0 else f"{kb:.0f} КБ")
         self.lblLimits.setText(
-            f"Кости: {len(m.bones)}/128  ·  Текстуры: {len(m.textures)}  ·  Хитб.: {len(m.hitboxes)}"
+            f"Кости: {len(m.bones)}/128  ·  Текстуры: {len(m.textures)}  ·  Хитбоксы: {len(m.hitboxes)}"
         )
 
         # Bodyparts
@@ -2387,7 +2475,7 @@ class SpartaMainWindow(QMainWindow):
             self.cbBodyPart.addItem(f"{bp.name} ({len(bp.submodels)})", bp.index)
             for sm in bp.submodels:
                 if sm.name != "blank":
-                    self.cbPolySub.addItem(f"{bp.name} / {sm.name} ({sm.numtris} tris)", sm.name)
+                    self.cbPolySub.addItem(f"{bp.name} / {sm.name} ({sm.numtris} полиг.)", sm.name)
         self.cbBodyPart.blockSignals(False)
         self._sync_submodel_combo()
 
@@ -2468,7 +2556,7 @@ class SpartaMainWindow(QMainWindow):
         self.cbSeq.blockSignals(True)
         self.cbSeq.clear()
         for seq in m.sequences:
-            self.cbSeq.addItem(f"[{seq.index}] {seq.label} ({seq.numframes} к., {seq.fps} FPS)", seq.index)
+            self.cbSeq.addItem(f"[{seq.index}] {seq.label}", seq.index)
         init_seq = self.viewport.primary.selected_seq if self.viewport.primary else 0
         if 0 <= init_seq < self.cbSeq.count():
             self.cbSeq.setCurrentIndex(init_seq)
@@ -2504,7 +2592,8 @@ class SpartaMainWindow(QMainWindow):
         self.cbSubmodel.blockSignals(True)
         self.cbSubmodel.clear()
         for sm in bp.submodels:
-            self.cbSubmodel.addItem(f"[{sm.index}] {sm.name} ({sm.numtris} tris, {sm.numverts} v)", sm.index)
+            self.cbSubmodel.addItem(f"{sm.index}. {sm.name}, {sm.numtris} полиг.", sm.index)
+            self.cbSubmodel.setItemData(self.cbSubmodel.count() - 1, f"{sm.name}: {sm.numtris} полигонов, {sm.numverts} вершин", Qt.ItemDataRole.ToolTipRole)
         cur = self.viewport.primary.selected_body[bp_idx] if self.viewport.primary else 0
         self.cbSubmodel.setCurrentIndex(min(cur, max(0, len(bp.submodels) - 1)))
         self.cbSubmodel.blockSignals(False)
@@ -2531,20 +2620,24 @@ class SpartaMainWindow(QMainWindow):
         if len(self.undo_stack) <= 1:
             return
         cur = self.undo_stack.pop()
-        self.redo_stack.append(cur)
+        redo = self.redo_stack + [cur]
         self._load_mdl(self.undo_stack[-1], is_new_source=False, preserve_camera=True)
         # Keep undo stack exact without re-appending
         if len(self.undo_stack) >= 2 and self.undo_stack[-1] == self.undo_stack[-2]:
             self.undo_stack.pop()
-        self._log("Отменено последнее изменение (Undo).")
+        self.redo_stack = redo          # loading a model clears the redo history
+        self._refresh_undo_state()
+        self._log("Отменено последнее изменение.")
 
     def redo(self) -> None:
         if not self.redo_stack:
             return
-        nxt = self.redo_stack.pop()
+        *redo, nxt = self.redo_stack
         self.undo_stack.append(nxt)
         self._load_mdl(nxt, is_new_source=False, preserve_camera=True)
-        self._log("Возвращено изменение (Redo).")
+        self.redo_stack = redo
+        self._refresh_undo_state()
+        self._log("Возвращено отменённое изменение.")
 
     # ------------------------------------------------------------------
     # Save / Export / Project (.s3dproj) / Crash Recovery
@@ -2621,7 +2714,7 @@ class SpartaMainWindow(QMainWindow):
                 self._refresh_paint_layers_ui()
             self._log(f"Открыт проект {Path(p).name} (слоёв: {len(proj.paint_layers)})")
         except Exception as exc:
-            QMessageBox.critical(self, "Ошибка открытия проекта", str(exc))
+            QMessageBox.critical(self, "Ошибка открытия проекта", friendly_error(exc))
 
     def _do_autosave(self) -> None:
         if self.mdl:
@@ -2641,19 +2734,39 @@ class SpartaMainWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:
         self.settings.setValue("geometry_v2", self.saveGeometry())
-        self.settings.setValue("windowState_v2", self.saveState())
+        self.settings.setValue("windowState_v3", self.saveState())
         self.settings.setValue("maximized_v2", self.isMaximized())
         clear_crash_recovery()
         super().closeEvent(event)
 
     def _restore_workspace(self) -> None:
         g = self.settings.value("geometry_v2")
-        s = self.settings.value("windowState_v2")
+        s = self.settings.value("windowState_v3")
         if isinstance(g, QByteArray):
             self.restoreGeometry(g)
         if isinstance(s, QByteArray):
             self.restoreState(s)
         self._ensure_fits_screen()
+
+    def _start_mode(self, key: str) -> None:
+        """Select what the left mouse button does in the 3D view."""
+        self.cbInteract.setCurrentIndex(max(0, self.cbInteract.findData(key)))
+
+    def _toggle_home(self) -> None:
+        if self.mdl is None:
+            return
+        if self.centerStack.currentIndex() == 1:
+            # The home screen is shown clean; the open tool comes back together with the model
+            self._tab_before_home = self.rightTabs.currentIndex()
+            self.centerStack.setCurrentIndex(0)
+            self.rightTabs.setCurrentIndex(TAB_TASKS)
+        else:
+            panels = dict(self._panels)
+            self.centerStack.setCurrentIndex(1)
+            if self.rightTabs.currentIndex() == TAB_TASKS:
+                self.rightTabs.setCurrentIndex(getattr(self, "_tab_before_home", TAB_TASKS))
+                self._panels = panels
+        self._sync_shell()
 
     def _ensure_fits_screen(self) -> None:
         scr = self.screen() or QApplication.primaryScreen()
@@ -2674,23 +2787,31 @@ class SpartaMainWindow(QMainWindow):
         """Show window safely fitted inside the screen; maximize by default so all controls and _ □ X buttons are visible."""
         saved_max = self.settings.value("maximized_v2")
         self._ensure_fits_screen()
+        sync_title_bar(self)
         if saved_max is None or str(saved_max).lower() in ("true", "1"):
             self.showMaximized()
         else:
             self.show()
             self._ensure_fits_screen()
-        QTimer.singleShot(60, lambda: self.resizeDocks([self.leftDock, self.rightDock], [268, 386], Qt.Orientation.Horizontal))
+        QTimer.singleShot(60, lambda: self.resizeDocks([self.leftDock, self.rightDock], [LEFT_WIDTH, RIGHT_WIDTH], Qt.Orientation.Horizontal))
 
     def _reset_docks(self) -> None:
-        self.leftDock.show(); self.rightDock.show(); self.bottomDock.show()
+        self._panels.update(left=True, right=True, bottom=True)
+        self._show_side_panel("right")
+        self._focus_vp = False
+        for name in self._panels:
+            self.settings.setValue(f"panel_{name}", "1")
         self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self.leftDock)
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.rightDock)
         self.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, self.bottomDock)
+        self._sync_shell()
+        self.resizeDocks([self.leftDock, self.rightDock], [LEFT_WIDTH, RIGHT_WIDTH], Qt.Orientation.Horizontal)
 
     def _apply_theme(self, theme: str) -> None:
         self.theme_name = theme
         self.settings.setValue("theme", theme)
-        QApplication.instance().setStyleSheet(get_stylesheet(theme))
+        apply_theme(QApplication.instance(), theme)
+        self._themeButton.setIcon(get_icon("sun" if theme == "dark" else "moon", size=17))
 
     def _toggle_theme(self) -> None:
         self._apply_theme("light" if self.theme_name == "dark" else "dark")
@@ -2699,8 +2820,7 @@ class SpartaMainWindow(QMainWindow):
         nxt = "en" if get_language() == "ru" else "ru"
         set_language(nxt)
         self.settings.setValue("lang", nxt)
-        self.setWindowTitle(tr("app_title"))
-        self._log(f"Язык интерфейса: {nxt.upper()}")
+        self._say("Язык меню изменится после перезапуска программы.")
 
     def _toggle_software_gl_pref(self) -> None:
         on = bool(self.actSoftGl.isChecked())
@@ -2718,8 +2838,9 @@ class SpartaMainWindow(QMainWindow):
 
     def _on_vp_stats(self, st: dict[str, Any]) -> None:
         ram_mb = psutil.Process(os.getpid()).memory_info().rss / (1024 * 1024)
-        gpu_short = st["gpu"].replace("AMD Radeon(TM) ", "Radeon ").replace("NVIDIA GeForce ", "RTX ")
-        self.lblVpHud.setText(f"FPS: {st['fps']} | {st['active_tris']} tris | {ram_mb:.0f} МБ | {gpu_short[:26]}")
+        gpu = st["gpu"].replace("(TM)", "").replace("(R)", "").replace("NVIDIA ", "").replace("AMD ", "").split("(")[0].strip()
+        tris = f"{st['active_tris']:,}".replace(",", " ")
+        self.lblVpHud.setText(f"{st['fps']} FPS  ·  на экране {tris} полиг.  ·  {ram_mb:.0f} МБ  ·  {gpu[:26]}")
         if not self.slFrame.isSliderDown():
             self.slFrame.setMaximum(max(0, st["total_frames"] - 1))
             self.slFrame.setValue(st["frame"])
@@ -2730,7 +2851,7 @@ class SpartaMainWindow(QMainWindow):
         if self.mdl and 0 <= hit.tex_idx < len(self.mdl.textures):
             self.listTextures.setCurrentRow(hit.tex_idx)
             tname = self.mdl.textures[hit.tex_idx].name
-            self.status.showMessage(f"Выбрана поверхность: tex={tname} UV=({hit.uv[0]:.3f}, {hit.uv[1]:.3f}) tri=#{hit.tri_idx}")
+            self._say(f"Выбрана поверхность: tex={tname} UV=({hit.uv[0]:.3f}, {hit.uv[1]:.3f}) tri=#{hit.tri_idx}")
             if self.viewport.interaction_mode == "place_decal":
                 first_click = self._decal_active_hit is None
                 self._on_decal_drag(hit, auto_size=(first_click and self.chkDecalAutoSize.isChecked()))
@@ -2777,8 +2898,8 @@ class SpartaMainWindow(QMainWindow):
         if idx_clone >= 0:
             self.cbPaintTool.setCurrentIndex(idx_clone)
         tname = self.mdl.textures[hit.tex_idx].name if 0 <= hit.tex_idx < len(self.mdl.textures) else f"#{hit.tex_idx}"
-        self.status.showMessage(
-            f"Источник Заплатки/Клона задан на {tname} UV=({hit.uv[0]:.3f}, {hit.uv[1]:.3f}) — рисуйте ЛКМ по рекламе/логотипу!"
+        self._say(
+            f"Источник Заплатки/Клона задан на {tname} UV=({hit.uv[0]:.3f}, {hit.uv[1]:.3f}) — рисуйте ЛКМ по рекламе/логотипу."
         )
         self._log(f"Заплатка/Клон: источник на {tname} UV=({hit.uv[0]:.3f}, {hit.uv[1]:.3f})")
 
@@ -2864,9 +2985,9 @@ class SpartaMainWindow(QMainWindow):
                 self.viewport.cam_pitch = 0.14
                 self.viewport.cam_dist *= 1.55
                 self.viewport.update()
-            self.status.showMessage("👁 Сравнение До / После включено: слева оптимизированная модель, справа оригинал!")
+            self._say("Сравнение До / После включено: слева оптимизированная модель, справа оригинал.")
         except Exception as exc:
-            QMessageBox.warning(self, "Сравнение До / После", str(exc))
+            QMessageBox.warning(self, "Сравнение До / После", friendly_error(exc))
 
     def _run_generate_lods(self) -> None:
         if not self.mdl:
@@ -3070,7 +3191,7 @@ class SpartaMainWindow(QMainWindow):
         self._run_async(
             "Сборка T (Красный) + CT (Синий) в 1 MDL...",
             export_team_single_skinfamilies,
-            lambda r: (self._load_mdl(Path(r["mdl_path"]), preserve_camera=True), QMessageBox.information(self, "Готово", f"1 MDL с T+CT собран ({r['mdl_size']//1024} КБ).\nПереключайте Skin 0 / 1 / 2 в левой панели!")),
+            lambda r: (self._load_mdl(Path(r["mdl_path"]), preserve_camera=True), QMessageBox.information(self, "Готово", f"1 MDL с T+CT собран ({r['mdl_size']//1024} КБ).\nПереключайте Skin 0 / 1 / 2 в левой панели.")),
             self.mdl, self._next_work("team_sf"), out, sel,
             TEAM_PRESETS["t_red"], TEAM_PRESETS["ct_blue"], self.chkTeamOrig.isChecked(),
         )
@@ -3091,12 +3212,12 @@ class SpartaMainWindow(QMainWindow):
         self._arm_decal_click()
 
     def _arm_decal_click(self) -> None:
-        self.cbInteract.setCurrentIndex(3)
-        self.status.showMessage("Режим размещения рекламы/надписи: кликните или тяните ЛКМ по любому участку 3D-модели (ЛКМ по фону — вращать)!")
+        self._start_mode("place_decal")
+        self._say("Режим размещения рекламы/надписи: кликните или тяните ЛКМ по любому участку 3D-модели (ЛКМ по фону — вращать).")
 
     def _set_decal_source_text(self) -> None:
         self._decal_source_mode = "text"
-        self.lblDecalSource.setText("Источник: Текст / Реклама (живой предпросмотр)")
+        self.lblDecalSource.setText("Сейчас: текст")
         self._schedule_decal_preview()
 
     def _pick_decal_logo(self) -> None:
@@ -3105,7 +3226,7 @@ class SpartaMainWindow(QMainWindow):
             return
         self._decal_logo_path = f
         self._decal_source_mode = "logo"
-        self.lblDecalSource.setText(f"Источник: Лого {Path(f).name} (кликните по 3D-модели)")
+        self.lblDecalSource.setText(f"Сейчас: логотип {Path(f).name}. Укажите место на модели.")
         self._arm_decal_click()
         self._update_decal_live_preview()
 
@@ -3114,7 +3235,7 @@ class SpartaMainWindow(QMainWindow):
         if not p:
             return
         self._decal_source_mode = "text"
-        self.lblDecalSource.setText(f"Источник: Шаблон «{p['label']}»")
+        self.lblDecalSource.setText(f"Сейчас: шаблон «{p['label']}»")
         for w in (self.edDecalText, self.cbDecalFont, self.cbDecalStyle, self.spDecalStroke, self.chkDecalBg, self.spDecalWidth3d, self.slDecalSize):
             w.blockSignals(True)
         self.edDecalText.setPlainText(p["text"])
@@ -3266,7 +3387,7 @@ class SpartaMainWindow(QMainWindow):
                 cv = self.paint_canvases[hit.tex_idx]
                 s2 = self._build_current_decal_stamp(for_3d_proj=False)
                 overlays = {hit.tex_idx: build_2d_uv_stamp_overlay(cv.width, cv.height, s2, hit.uv[0], hit.uv[1])}
-            self.lblDecalQuality.setStyleSheet("color: #9AA7B8; font-size: 11px;")
+            set_qss(self.lblDecalQuality, "color: #9AA7B8; font-size: 11px;")
             self.lblDecalQuality.setText("2D UV-режим: накладка прямо в координаты текстуры.")
 
         # Clear textures that are no longer touched by the moved decal
@@ -3285,7 +3406,7 @@ class SpartaMainWindow(QMainWindow):
                 self._decal_preview_texs.add(tidx)
 
         tname = self.mdl.textures[hit.tex_idx].name if 0 <= hit.tex_idx < len(self.mdl.textures) else f"#{hit.tex_idx}"
-        self.status.showMessage(
+        self._say(
             f"Живой предпросмотр надписи ({len(overlays)} текс., центр: {tname}) — настройте размер/поворот и нажмите «Закрепить» или «Сохранить в .mdl»."
         )
 
@@ -3295,7 +3416,7 @@ class SpartaMainWindow(QMainWindow):
         self._decal_active_basis = None
         self.viewport.preview_decal_hit = None
         self.viewport.update()
-        self.status.showMessage("Предпросмотр надписи убран.")
+        self._say("Предпросмотр надписи убран.")
 
     def _commit_current_decal(self) -> bool:
         if not self.mdl or not self._decal_preview_texs:
@@ -3362,30 +3483,30 @@ class SpartaMainWindow(QMainWindow):
         if self._decal_preview_texs:
             self._commit_current_decal()
         self._commit_paint_to_mdl()
-        self.status.showMessage("Надписи и реклама успешно сохранены в .mdl (можно отменить через Ctrl+Z)!")
+        self._say("Надписи и реклама успешно сохранены в .mdl (можно отменить через Ctrl+Z).")
 
     def _update_decal_quality_badge(self, diag: dict[str, Any], n_overlays: int) -> None:
         if n_overlays <= 0:
-            self.lblDecalQuality.setStyleSheet("color: #F6C453; font-size: 11px;")
+            set_qss(self.lblDecalQuality, "color: #F6C453; font-size: 11px;")
             self.lblDecalQuality.setText("Поверхность не попала под штамп — кликните по более крупному участку или нажмите кнопку авто-наложения.")
             return
         if diag.get("uv_mirrored"):
-            self.lblDecalQuality.setStyleSheet("color: #FFB84D; font-size: 11px; font-weight: 600;")
+            set_qss(self.lblDecalQuality, "color: #FFB84D; font-size: 11px; font-weight: 600;")
             self.lblDecalQuality.setText(
-                "⚠️ На этом месте зеркальная UV-развёртка (текст в текстуре может отразиться). "
-                "Нажмите зелёную кнопку «🏷 Приклеить HD-стикер» ниже — ляжет идеально ровно!"
+                "На этом месте зеркальная UV-развёртка (текст в текстуре может отразиться). "
+                "Нажмите зелёную кнопку «Приклеить HD-стикер» ниже — ляжет идеально ровно."
             )
         elif diag.get("low_res_uv"):
             px_s = int(diag.get("effective_px_span", 0))
-            self.lblDecalQuality.setStyleSheet("color: #FFB84D; font-size: 11px; font-weight: 600;")
+            set_qss(self.lblDecalQuality, "color: #FFB84D; font-size: 11px; font-weight: 600;")
             self.lblDecalQuality.setText(
-                f"⚠️ Мелкая текстура на этом участке (~{px_s} px). "
-                "Для максимальной чёткости нажмите «🏷 Приклеить HD-стикер» (своя 256px текстура)."
+                f"Мелкая текстура на этом участке (~{px_s} px). "
+                "Для максимальной чёткости нажмите «Приклеить HD-стикер» (своя 256px текстура)."
             )
         else:
             curve_txt = f" (авто-обёртка по дуге R={diag['curved_radius_x']:.1f})" if diag.get("curved_radius_x") else " (ровно по горизонту)"
-            self.lblDecalQuality.setStyleSheet("color: #5CE69A; font-size: 11px; font-weight: 600;")
-            self.lblDecalQuality.setText(f"✅ Надпись легла ровно{curve_txt}! Нажмите «💾 В текстуру .mdl» или «🏷 HD-стикер».")
+            set_qss(self.lblDecalQuality, "color: #5CE69A; font-size: 11px; font-weight: 600;")
+            self.lblDecalQuality.setText(f"Надпись легла ровно{curve_txt}. Нажмите «В текстуру .mdl» или «HD-стикер».")
 
     def _set_decal_width_ui(self, width_3d: float) -> None:
         w = max(1.5, min(45.0, float(width_3d)))
@@ -3476,11 +3597,11 @@ class SpartaMainWindow(QMainWindow):
                 stamp_aspect=aspect,
             )
             self._apply_auto_zone_dict(zone, aim_camera=True)
-            self.status.showMessage(
-                f"Авто-наложение «{zone['zone_label']}» готово (ширина {zone['width_3d']} u, ровно по центру и форме)!"
+            self._say(
+                f"Авто-наложение «{zone['zone_label']}» готово (ширина {zone['width_3d']} u, ровно по центру и форме)."
             )
         except Exception as exc:
-            QMessageBox.warning(self, "Авто-наложение", str(exc))
+            QMessageBox.warning(self, "Авто-наложение", friendly_error(exc))
 
     def _auto_place_both_zones(self) -> None:
         if not self._ensure_mdl_open("Выберите модель .mdl для двустороннего авто-наложения"):
@@ -3555,7 +3676,7 @@ class SpartaMainWindow(QMainWindow):
                     lambda r: (
                         self._load_mdl(Path(r["mdl_path"]), preserve_camera=True),
                         self.viewport.aim_camera_at_normal(zones[0]["hit_norm"], zones[0]["hit_pos"]),
-                        self._log(f"Приклеено {r['stickers_added']} HD-стикеров (+{r['added_tris']} tris, текстур: {r['texture_count']})."),
+                        self._log(f"Приклеено {r['stickers_added']} HD-стикеров (+{r['added_tris']} полиг., текстур: {r['texture_count']})."),
                     ),
                     self.mdl.path,
                     stickers,
@@ -3566,8 +3687,8 @@ class SpartaMainWindow(QMainWindow):
                 )
                 return
 
-        self.status.showMessage(
-            f"Надпись автоматически размещена на {len(zones)} сторонах! Нажмите «💾 В текстуру .mdl» для сохранения."
+        self._say(
+            f"Надпись автоматически размещена на {len(zones)} сторонах. Нажмите «В текстуру .mdl» для сохранения."
         )
 
     def _bake_hd_3d_sticker(self) -> None:
@@ -3626,8 +3747,8 @@ class SpartaMainWindow(QMainWindow):
             attach_hd_stickers_binary_mdl,
             lambda r: (
                 self._load_mdl(Path(r["mdl_path"]), preserve_camera=True),
-                self._log(f"Приклеен HD 3D-стикер (+{r['added_tris']} tris, +{r['added_verts']} верш., текстур: {r['texture_count']})."),
-                self.status.showMessage("HD-стикер приклеен ровно по форме модели (Ctrl+Z для отмены)!"),
+                self._log(f"Приклеен HD 3D-стикер (+{r['added_tris']} полиг., +{r['added_verts']} верш., текстур: {r['texture_count']})."),
+                self._say("HD-стикер приклеен ровно по форме модели (Ctrl+Z для отмены)."),
             ),
             self.mdl.path,
             sticker_spec,
@@ -3673,7 +3794,7 @@ class SpartaMainWindow(QMainWindow):
             dec["qc_path"].write_bytes((sanitize_qc_for_goldsrc(raw_qc, out.name)).replace("\r\n", "\n").encode("latin-1", errors="replace"))
             comp = compile_qc(dec["qc_path"], cwd=dec["out_dir"], extra_tex_flags=t_fl, fallback_base_mdl=self.mdl.path)
             if not comp["ok"]:
-                raise RuntimeError(f"{comp['hint']}\n{comp['log'][-1000:]}")
+                raise RuntimeError(f"{comp['hint']}")
             shutil.copy2(comp["mdl_path"], out)
             return out
 
@@ -3682,8 +3803,8 @@ class SpartaMainWindow(QMainWindow):
     # --- Paint & UV ---
     def _activate_paint_mode(self) -> None:
         self.rightTabs.setCurrentIndex(4)
-        self.cbInteract.setCurrentIndex(2)
-        self.status.showMessage("Режим 3D-кисти активен: рисуйте ЛКМ прямо по поверхности модели (ПКМ — вращение/сдвиг).")
+        self._start_mode("paint")
+        self._say("Режим 3D-кисти активен: рисуйте ЛКМ прямо по поверхности модели (ПКМ — вращение/сдвиг).")
 
     def _pick_paint_color(self) -> None:
         c = QColorDialog.getColor(self._paint_color, self, "Цвет кисти")
@@ -3697,7 +3818,7 @@ class SpartaMainWindow(QMainWindow):
         cv = self.paint_canvases.get(self.selected_tex_idx)
         if cv:
             for lyr in cv.layers:
-                it = QListWidgetItem(f"{'👁 ' if lyr.visible else '🚫 '}{lyr.name} ({int(lyr.opacity*100)}%)")
+                it = QListWidgetItem(get_icon("eye" if lyr.visible else "close", size=16), f"{lyr.name} ({int(lyr.opacity * 100)}%)")
                 self.listLayers.addItem(it)
             self.listLayers.setCurrentRow(cv.active_layer_idx)
         self.listLayers.blockSignals(False)
@@ -3887,25 +4008,31 @@ class SpartaMainWindow(QMainWindow):
         )
 
     def _dlg_create_primitive(self) -> None:
-        prim, ok = QInputDialog.getItem(self, "Создать 3D-примитив CS 1.6", "Выберите объект:", ["cube", "sphere", "cylinder", "cone", "plane"], 0, False)
+        kinds = {"Куб": "cube", "Сфера": "sphere", "Цилиндр": "cylinder", "Конус": "cone", "Плоскость": "plane"}
+        title, ok = QInputDialog.getItem(self, "Создать 3D-примитив CS 1.6", "Выберите объект:", list(kinds), 0, False)
         if not ok:
             return
+        prim = kinds[title]
         work = self._next_work(f"prim_{prim}")
         out = work / f"sparta_{prim}.mdl"
-        self._run_async(f"Создание {prim}...", create_primitive_mdl, lambda r: self._load_mdl(Path(r["mdl_path"]), is_new_source=True), prim, work, out)
+        self._run_async(f"Создание: {title.lower()}...", create_primitive_mdl, lambda r: self._load_mdl(Path(r["mdl_path"]), is_new_source=True), prim, work, out)
 
     # --- Skeleton & Hitboxes ---
     def _edit_skeleton(self, action: str) -> None:
         if not self.mdl:
             return
         bidx = self.cbBones.currentData() or 0
+        name = self.edBoneName.text().strip()
+        if action == "add" and not name:
+            taken = {b.name.lower() for b in self.mdl.bones}
+            name = next(n for n in (f"bone_custom{i or ''}" for i in range(999)) if n not in taken)
         out = self._next_work("skel") / self.mdl.path.name
         self._run_async(
-            f"Редактирование скелета ({action})...",
+            "Правка скелета...",
             edit_mdl_skeleton,
-            lambda r: self._load_mdl(Path(r["mdl_path"]), preserve_camera=True),
+            lambda r: (self._load_mdl(Path(r["mdl_path"]), preserve_camera=True), self._log(r["note"]), self._say(r["note"])),
             self.mdl.path, self._next_work("skel_w"), out, action,
-            bone_idx=int(bidx), new_name=self.edBoneName.text().strip() or f"bone_custom", parent_idx=int(bidx),
+            bone_idx=int(bidx), new_name=name, parent_idx=int(bidx),
         )
 
     def _sync_hitbox_fields(self) -> None:
@@ -3949,7 +4076,7 @@ class SpartaMainWindow(QMainWindow):
         self.cbHitbox.setCurrentIndex(hb_idx)
         hb = self.mdl.hitboxes[hb_idx]
         bname = self.mdl.bones[hb.bone].name if 0 <= hb.bone < len(self.mdl.bones) else f"bone {hb.bone}"
-        self.status.showMessage(f"Выбран хитбокс #{hb_idx} ({bname}, group={hb.group}) — настройте центр/размер X/Y/Z справа.")
+        self._say(f"Выбран хитбокс #{hb_idx} ({bname}, group={hb.group}) — настройте центр/размер X/Y/Z справа.")
 
     def _save_hitbox_patch(self) -> None:
         if not self.mdl: return
@@ -3971,7 +4098,7 @@ class SpartaMainWindow(QMainWindow):
             QMessageBox.warning(self, "Эталон CS 1.6", r["reason"])
             return
         msg = f"Эталон: {r['reference_model']} ({r['reference_hitboxes']} хитбоксов)\nТекущая: {r['model_hitboxes']} хитбоксов\n"
-        msg += "Полное соответствие эталону CS 1.6!" if r["matches_reference"] else "Отклонения:\n" + "\n".join("• " + d for d in r["differences"])
+        msg += "Полное соответствие эталону CS 1.6." if r["matches_reference"] else "Отклонения:\n" + "\n".join("• " + d for d in r["differences"])
         QMessageBox.information(self, "Сравнение хитбоксов с CS 1.6", msg)
 
     def _sync_attach_fields(self) -> None:
@@ -4082,7 +4209,7 @@ class SpartaMainWindow(QMainWindow):
         idx = self.cbInteract.findData("place_att")
         if idx >= 0:
             self.cbInteract.setCurrentIndex(idx)
-        self.status.showMessage("Кликните ЛКМ по нужной точке 3D-модели (ствол, голова, спина...) чтобы выставить кость и координаты Аттача.")
+        self._say("Кликните ЛКМ по нужной точке 3D-модели (ствол, голова, спина...) чтобы выставить кость и координаты Аттача.")
 
     def _place_att_at_hit(self, hit: RayHit) -> None:
         if not self.mdl or not self.viewport.primary:
@@ -4100,7 +4227,7 @@ class SpartaMainWindow(QMainWindow):
         self.rightTabs.setCurrentIndex(6)
         self._preview_attach_live()
         bname = self.mdl.bones[b_idx].name if 0 <= b_idx < len(self.mdl.bones) else str(b_idx)
-        self.status.showMessage(f"Аттач наведён на кость [{b_idx}] {bname}, локальные XYZ=({loc[0]:.2f}, {loc[1]:.2f}, {loc[2]:.2f}). Нажмите «Сохранить» или «+ Добавить».")
+        self._say(f"Аттач наведён на кость [{b_idx}] {bname}, локальные XYZ=({loc[0]:.2f}, {loc[1]:.2f}, {loc[2]:.2f}). Нажмите «Сохранить» или «+ Добавить».")
 
     def _apply_att_preset(self, preset_key: str) -> None:
         if not self.mdl:
@@ -4162,7 +4289,7 @@ class SpartaMainWindow(QMainWindow):
                 self._log(f"Включено сравнение ({mode}) с {m2.path.name}")
             except Exception as exc:
                 self._record_error(f"compare_model({f})", exc)
-                QMessageBox.critical(self, "Ошибка сравнения", str(exc))
+                QMessageBox.critical(self, "Ошибка сравнения", friendly_error(exc))
 
     def _launch_ext(self, which: str) -> None:
         if not self.mdl: return
@@ -4179,8 +4306,8 @@ class SpartaMainWindow(QMainWindow):
         try:
             from sparta_studio.core.v36_hl1_profiles import resolve_profile_for_path
             cur_p = str(self.cbValProfile.currentData() or "steam_cs16")
-            if cur_p in ("steam_cs16", "hl1_valve"):
-                auto_p = resolve_profile_for_path(m.path, fallback=cur_p)
+            if self.mdl and cur_p in ("steam_cs16", "hl1_valve"):
+                auto_p = resolve_profile_for_path(self.mdl.path, fallback=cur_p)
                 if auto_p != cur_p:
                     pi = self.cbValProfile.findData(auto_p)
                     if pi >= 0:
@@ -4199,14 +4326,17 @@ class SpartaMainWindow(QMainWindow):
         if not self.mdl:
             return
         rep = validate_mdl(self.mdl, self.cbValProfile.currentData())
-        hdr = QListWidgetItem(f"{'✅ ПРОЙДЕНО' if rep.passed else '❌ ЕСТЬ ОШИБКИ'} — {rep.profile_name}")
-        hdr.setForeground(QColor("#22C55E" if rep.passed else "#EF4444"))
+        hdr = QListWidgetItem(
+            get_icon("check" if rep.passed else "warning", "green" if rep.passed else "red", 16),
+            f"{'Модель готова' if rep.passed else 'Есть ошибки'}: {rep.profile_name}",
+        )
+        hdr.setForeground(QColor(token("green" if rep.passed else "red")))
         self.listValid.addItem(hdr)
+        look = {"error": ("close", "red"), "warning": ("warning", "orange")}
         for f in rep.findings:
-            pref = "❌ [ERR] " if f.severity == "error" else ("⚠️ [WARN] " if f.severity == "warning" else "ℹ️ [INFO] ")
-            it = QListWidgetItem(pref + f.message)
-            if f.severity == "error": it.setForeground(QColor("#F87171"))
-            elif f.severity == "warning": it.setForeground(QColor("#FBBF24"))
+            icon, color = look.get(f.severity, ("help", "text3"))
+            it = QListWidgetItem(get_icon(icon, color, 16, color), f.message)
+            it.setToolTip(f.message)
             self.listValid.addItem(it)
 
     def _auto_fix_model(self) -> None:
@@ -4223,7 +4353,7 @@ class SpartaMainWindow(QMainWindow):
     # --- QC Decompiler, pev_body/pev_skin Builder, Compiler & AMXX ---
     def _refresh_qc_summary(self) -> None:
         if not self.qc_file_path or not self.qc_file_path.is_file():
-            self.lblQcInfo.setText("QC не открыт — декомпилируйте модель или откройте .qc")
+            self.lblQcInfo.setText("QC не открыт. Разберите модель или откройте готовый файл .qc")
             return
         info = list_qc_bodygroups_and_skins(self.edQc.toPlainText(), self.qc_file_path.parent)
         bgs = ", ".join(f"{b['name']}({len(b['items'])})" for b in info["bodygroups"]) or "нет"
@@ -4264,7 +4394,7 @@ class SpartaMainWindow(QMainWindow):
             QMessageBox.information(
                 self, "Декомпиляция завершена",
                 f"Файлы (QC, SMD, анимации и текстуры BMP) распакованы в:\n{dec['out_dir']}\n\n"
-                "Теперь вы можете добавить суб-модели (pev_body), скины (pev_skin) или отредактировать файлы вручную и скомпилировать обратно в .mdl!",
+                "Теперь вы можете добавить суб-модели (pev_body), скины (pev_skin) или отредактировать файлы вручную и скомпилировать обратно в .mdl.",
             )
         self._run_async(f"Декомпиляция {self.mdl.path.name} в папку...", _do, _ok)
 
@@ -4343,11 +4473,11 @@ class SpartaMainWindow(QMainWindow):
         try:
             res = add_skin_family_to_qc_folder(self.qc_file_path, base_tex, img_f)
         except Exception as exc:
-            QMessageBox.critical(self, "Ошибка добавления скина", str(exc))
+            QMessageBox.critical(self, "Ошибка добавления скина", friendly_error(exc))
             return
         self.edQc.setPlainText(res["qc_text"])
         self._refresh_qc_summary()
-        self._log(f"Добавлен скин pev_skin={res['skin_index']} ({base_tex} → {res['new_bmp']}). Нажмите «Скомпилировать»!")
+        self._log(f"Добавлен скин pev_skin={res['skin_index']} ({base_tex} → {res['new_bmp']}). Нажмите «Скомпилировать».")
 
     def _compile_from_qc(self) -> None:
         if not self._ensure_qc_ready():
@@ -4380,7 +4510,7 @@ class SpartaMainWindow(QMainWindow):
     def _on_qc_compiled(self, comp: dict[str, Any]) -> None:
         self._log(comp["log"][-800:])
         if not comp["ok"]:
-            QMessageBox.critical(self, "Ошибка компиляции", f"{comp['hint']}\n\n{comp['log'][-1000:]}")
+            QMessageBox.critical(self, "Ошибка компиляции", f"{comp['hint']}")
             return
         built_p = Path(comp["mdl_path"])
         target_p = getattr(self, "_qc_save_target", None)
@@ -4392,7 +4522,7 @@ class SpartaMainWindow(QMainWindow):
         QMessageBox.information(
             self, "Скомпилировано в .mdl",
             f"Модель успешно собрана ({built_p.stat().st_size // 1024} КБ):\n{built_p}\n\n"
-            "Суб-модели (pev_body) и скины (pev_skin) можно сразу переключать в левой панели!",
+            "Суб-модели (pev_body) и скины (pev_skin) можно сразу переключать в левой панели.",
         )
 
     def _dlg_export_amxx_all(self) -> None:
@@ -4417,28 +4547,25 @@ class SpartaMainWindow(QMainWindow):
         self.viewport.set_sequence(idx)
         self.spSeqFps.setValue(seq.fps)
         self.chkSeqLoop.setChecked(bool(seq.flags & 1))
-        self.spTrimA.setValue(0)
+        self.spTrimA.setValue(1)
         self.spTrimB.setValue(seq.numframes)
         if hasattr(self, "btnSeqEvents"):
-            self.btnSeqEvents.setText(f"События / Звуки ({len(seq.events)})")
+            self.btnSeqEvents.setText(f"События: {len(seq.events)}")
 
     def _toggle_play(self) -> None:
         self.viewport.anim_playing = not self.viewport.anim_playing
-        self.btnPlay.setText(" Пауза" if self.viewport.anim_playing else " Играть")
-        self.btnPlay.setIcon(get_icon("pause" if self.viewport.anim_playing else "play", "#F6C85A", 14, "#F6C85A"))
+        self._show_play_state()
 
     def _step_frame(self, delta: int) -> None:
         self.viewport.anim_playing = False
-        self.btnPlay.setText(" Играть")
-        self.btnPlay.setIcon(get_icon("play", "#F6C85A", 14, "#F6C85A"))
+        self._show_play_state()
         if self.viewport.primary:
             cur = int(self.viewport.primary.anim_frame) + delta
             self.viewport.set_frame(max(0, cur))
 
     def _on_scrub(self, val: int) -> None:
         self.viewport.anim_playing = False
-        self.btnPlay.setText(" Играть")
-        self.btnPlay.setIcon(get_icon("play", "#F6C85A", 14, "#F6C85A"))
+        self._show_play_state()
         self.viewport.set_frame(float(val))
 
     def _apply_anim_edit(self) -> None:
@@ -4446,7 +4573,7 @@ class SpartaMainWindow(QMainWindow):
             return
         idx = self.cbSeq.currentIndex()
         seq = self.mdl.sequences[idx]
-        t_a = self.spTrimA.value() if self.spTrimA.value() > 0 else None
+        t_a = self.spTrimA.value() - 1 if self.spTrimA.value() > 1 else None
         t_b = self.spTrimB.value() if self.spTrimB.value() < seq.numframes else None
         out = self._next_work("anim") / self.mdl.path.name
         self._run_async(
@@ -4537,7 +4664,7 @@ class SpartaMainWindow(QMainWindow):
             self._log(f"Включена примерка на игроке {man_mdl.path.name} (кость: {bone}).")
         except Exception as exc:
             self.chkMannequinShow.setChecked(False)
-            QMessageBox.critical(self, "Ошибка загрузки манекена", str(exc))
+            QMessageBox.critical(self, "Ошибка загрузки манекена", friendly_error(exc))
 
     def _update_mannequin_pose(self) -> None:
         pose = str(self.cbMannequinPose.currentData() or "idle")
@@ -4572,8 +4699,8 @@ class SpartaMainWindow(QMainWindow):
             self._update_mannequin_live()
             self._load_mdl(Path(res["mdl_path"]), preserve_camera=True)
             QMessageBox.information(
-                self, "Аксессуар запечён!",
-                f"Модель привязана к кости '{res['bone']}' для MOVETYPE_FOLLOW в CS 1.6!\n"
+                self, "Аксессуар запечён",
+                f"Модель привязана к кости '{res['bone']}' для MOVETYPE_FOLLOW в CS 1.6.\n"
                 f"Треугольников: {res['triangles']} | Файл: {Path(res['mdl_path']).name}",
             )
 
@@ -4590,7 +4717,7 @@ class SpartaMainWindow(QMainWindow):
         self.chkFpvCrosshair.setChecked(True)
         if self.cbFpvGuide.currentData() == "off":
             self.cbFpvGuide.setCurrentIndex(1)  # 4:3 default CS 1.6 guide
-        self.status.showMessage("Режим 1-го лица CS 1.6 активен: настройте $origin (X/Y/Z/Yaw) или отзеркальте руку (LH ↔ RH).")
+        self._say("Режим 1-го лица CS 1.6 активен: настройте $origin (X/Y/Z/Yaw) или отзеркальте руку (LH ↔ RH).")
 
     def _update_viewmodel_live(self) -> None:
         self.viewport.preview_transform = (
@@ -4617,7 +4744,7 @@ class SpartaMainWindow(QMainWindow):
             self.viewport.preview_transform = (0, 0, 0, 0, 0, 0, 1, 1, 1)
             self._load_mdl(Path(res["mdl_path"]), preserve_camera=True)
             QMessageBox.information(
-                self, "v_-модель обновлена!",
+                self, "v_-модель обновлена",
                 f"Запечено: сдвиг={res['offset_xyz']}, Yaw={res['yaw_deg']}°, зеркало руки={'ДА (LH↔RH)' if res['mirrored'] else 'Нет'}.\n"
                 f"Размер: {res['mdl_size'] // 1024} КБ | Файл: {Path(res['mdl_path']).name}",
             )
@@ -4665,8 +4792,8 @@ class SpartaMainWindow(QMainWindow):
         dlg.mdlUpdated.connect(lambda p: self._load_mdl(Path(p), preserve_camera=True))
         dlg.exec()
 
-    def _open_mdl_diff_dlg(self) -> None:
-        dlg = MdlDiffInspectorDialog(self.mdl, parent=self)
+    def _open_mdl_diff_dlg(self, pair: tuple[str, str] | None = None) -> None:
+        dlg = MdlDiffInspectorDialog(self.mdl, parent=self, pair=pair or None)
 
         def _compare_pair(pa: str, pb: str) -> None:
             self._load_mdl(Path(pa), is_new_source=True, preserve_camera=False)
@@ -4675,7 +4802,7 @@ class SpartaMainWindow(QMainWindow):
                 self.viewport.set_compare_models([mb], mode="side_by_side")
                 self._log(f"3D-сравнение Side-by-Side: {Path(pa).name} ↔ {Path(pb).name}")
             except Exception as exc:
-                QMessageBox.warning(self, "3D-сравнение", str(exc))
+                QMessageBox.warning(self, "3D-сравнение", friendly_error(exc))
 
         dlg.compare3dRequested.connect(_compare_pair)
         dlg.exec()
@@ -4704,7 +4831,7 @@ class SpartaMainWindow(QMainWindow):
             self._load_mdl(Path(res["mdl_path"]), preserve_camera=False)
             QMessageBox.information(
                 self,
-                "w_-модель уложена на пол!",
+                "w_-модель уложена на пол",
                 f"Габариты (X×Y×Z): {res['before_extents']} → {res['after_extents']}\n"
                 f"Нижняя точка строго на полу Z = 0.00, пересчитан точный $bbox.",
             )
@@ -4722,125 +4849,104 @@ class SpartaMainWindow(QMainWindow):
 
     def _build_tab_quickstart(self) -> QWidget:
         w = QWidget()
-        w.setMaximumWidth(368)
         lay = QVBoxLayout(w)
-        lay.setSpacing(6)
-        lay.setContentsMargins(10, 10, 10, 10)
-
-        hdr = QLabel("Быстрый старт")
-        hdr.setStyleSheet("font-size: 15px; font-weight: 700; color: #F5F8FD; background: transparent;")
-        lay.addWidget(hdr)
-
-        sub = QLabel("Выберите задачу — инструмент откроется сразу и подскажет каждый шаг.")
-        sub.setWordWrap(True)
-        sub.setStyleSheet("color: #8CA0BC; font-size: 11px; background: transparent;")
-        lay.addWidget(sub)
-
-        # Live Quick-Search Filter Bar
         self.edQuickSearch = QLineEdit()
-        self.edQuickSearch.setPlaceholderText("Поиск инструмента (плазма, пак, звук, карта...)")
+        self.edQuickSearch.setPlaceholderText("Поиск: свечение, пак, звук, карта")
         self.edQuickSearch.setClearButtonEnabled(True)
-        self.edQuickSearch.setMinimumHeight(30)
-        self.edQuickSearch.textChanged.connect(self._filter_quickstart_cards)
+        self.edQuickSearch.addAction(get_icon("search", "text3", 16), QLineEdit.ActionPosition.LeadingPosition)
+        self.edQuickSearch.setMinimumHeight(32)
         lay.addWidget(self.edQuickSearch)
-
-        self._qs_cat_groups: list[tuple[QLabel, list[tuple[QPushButton, str]]]] = []
-        for cat_title, items in QUICK_START_CATEGORIES:
-            clean_cat = cat_title.split(" ", 1)[1] if " " in cat_title else cat_title
-            c_lbl = QLabel(clean_cat.upper())
-            c_lbl.setStyleSheet(
-                "font-size: 9.8px; font-weight: 700; color: #7C92B2; "
-                "letter-spacing: 0.7px; padding-top: 8px; padding-bottom: 2px; background: transparent;"
-            )
-            lay.addWidget(c_lbl)
-            cat_btns: list[tuple[QPushButton, str]] = []
-            for key, heading, desc in items:
-                clean_h = heading.split(" ", 1)[1] if " " in heading else heading
-                short_h = clean_h if len(clean_h) <= 28 else (clean_h[:27] + "…")
-                short_d = desc if len(desc) <= 62 else (desc[:61] + "…")
-                wrapped_d = textwrap.fill(short_d, width=32)
-                ic_name, ic_acc = QUICK_ACTION_ICONS.get(key, ("hub", "#F0BA49"))
-                b = QPushButton(f"{short_h}\n{wrapped_d}")
-                b.setIcon(get_icon(ic_name, "#E2ECF9", 19, ic_acc))
-                b.setIconSize(QSize(20, 20))
-                b.setMinimumHeight(58)
-                b.setCursor(Qt.CursorShape.PointingHandCursor)
-                b.setToolTip(f"{clean_h}\n{desc}")
-                is_featured = key in ("overlay_meshes", "skin_pack")
-                bg_idle = "#132230" if key == "overlay_meshes" else ("#1F1B15" if key == "skin_pack" else "#131925")
-                bg_hov = "#183044" if key == "overlay_meshes" else ("#2A2218" if key == "skin_pack" else "#1B2435")
-                brd_idle = ic_acc if is_featured else "#212D40"
-                b.setStyleSheet(
-                    f"QPushButton {{ text-align: left; padding: 6px 9px; font-size: 10.6px; "
-                    f"background: {bg_idle}; border: 1px solid {brd_idle}; border-left: 3px solid {ic_acc}; "
-                    f"border-radius: 8px; color: #E8F0FA; }} "
-                    f"QPushButton:hover {{ background: {bg_hov}; border-color: {ic_acc}; color: #FFFFFF; }}"
-                )
-                b.clicked.connect(lambda _=False, k=key: self._handle_quick_action(k))
-                lay.addWidget(b)
-                cat_btns.append((b, f"{heading} {desc} {clean_cat}".lower()))
-            self._qs_cat_groups.append((c_lbl, cat_btns))
-
-        self.btnToggleUiMode = QPushButton(" Переключить на Профи-режим")
-        self.btnToggleUiMode.setIcon(get_icon("pro", "#DCE6F5", 15, "#F0BA49"))
-        self.btnToggleUiMode.setMinimumHeight(34)
-        self.btnToggleUiMode.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btnToggleUiMode.clicked.connect(self._toggle_ui_mode)
-        lay.addWidget(self.btnToggleUiMode)
-        lay.addStretch(1)
+        self.taskGrid = ToolGrid(max_columns=1, compact=True)
+        self.taskGrid.chosen.connect(self._run_command)
+        self.edQuickSearch.textChanged.connect(self.taskGrid.set_filter)
+        self.edQuickSearch.returnPressed.connect(self._run_first_task)
+        lay.addWidget(self.taskGrid, 1)
         return w
 
-    def _filter_quickstart_cards(self, query: str) -> None:
-        q = query.strip().lower()
-        for c_lbl, btns in getattr(self, "_qs_cat_groups", []):
-            any_vis = False
-            for btn, hay in btns:
-                vis = (not q) or (q in hay)
-                btn.setVisible(vis)
-                if vis:
-                    any_vis = True
-            c_lbl.setVisible(any_vis)
+    def _run_first_task(self) -> None:
+        key = self.taskGrid.first_visible()
+        if self.edQuickSearch.text().strip() and key:
+            self._run_command(key)
 
     def _apply_ui_mode(self, mode: str, save: bool = True) -> None:
-        is_simple = (str(mode).lower() != "pro")
-        self.ui_mode = "simple" if is_simple else "pro"
+        self.ui_mode = "pro" if str(mode).lower() == "pro" else "simple"
+        is_simple = self.ui_mode == "simple"
         if save:
             self.settings.setValue("ui_mode", self.ui_mode)
-
-        self.simpleToolBar.setVisible(is_simple)
-        self.mainToolBar.setVisible(not is_simple)
-        self._vp_bar2_widget.setVisible(not is_simple)
+        for name, b in self._mode_buttons.items():
+            b.setChecked(name == self.ui_mode)
+        self.actSimpleUi.blockSignals(True)
+        self.actSimpleUi.setChecked(is_simple)
+        self.actSimpleUi.blockSignals(False)
+        self._proButton.setVisible(not is_simple)
+        self._header.refit()
         self._gb_scene_tree.setVisible(not is_simple)
-        if hasattr(self, "btnToggleTimelineDetails"):
-            self.btnToggleTimelineDetails.blockSignals(True)
-            self.btnToggleTimelineDetails.setChecked(not is_simple)
-            self.btnToggleTimelineDetails.blockSignals(False)
-            self._toggle_timeline_details(not is_simple)
-        if hasattr(self, "actSimpleUi"):
-            self.actSimpleUi.blockSignals(True)
-            self.actSimpleUi.setChecked(is_simple)
-            self.actSimpleUi.blockSignals(False)
-
-        # Keep tab indices 0..11 intact; hide advanced engineering tabs in Simple mode
-        simple_visible = {0, 2, 3, 4, 10, 11}
-        if hasattr(self.rightTabs, "setTabVisible"):
-            for ti in range(self.rightTabs.count()):
-                self.rightTabs.setTabVisible(ti, (ti in simple_visible) if is_simple else True)
-
-        if is_simple:
-            self.rightTabs.setCurrentIndex(10)
-            self.btnToggleUiMode.setText(" Переключить на Профи-режим (все инструменты)")
-            self.btnToggleUiMode.setIcon(get_icon("pro", "#DCE6F5", 15, "#F0BA49"))
-            self.status.showMessage(
-                "Простой режим: перетащите файл в окно или выберите задачу справа (Слои / Грим, Пак скинов, Спрайты, Карты)."
-            )
-        else:
-            if self.rightTabs.currentIndex() == 10:
-                self.rightTabs.setCurrentIndex(0)
-            self.btnToggleUiMode.setText(" Вернуться в Простой режим (для новичков)")
-            self.btnToggleUiMode.setIcon(get_icon("simple", "#DCE6F5", 15, "#3BD484"))
-            self.status.showMessage("Профи-режим: показаны все панели, вкладки и инженерные инструменты.")
+        self.btnToggleTimelineDetails.blockSignals(True)
+        self.btnToggleTimelineDetails.setChecked(not is_simple)
+        self.btnToggleTimelineDetails.blockSignals(False)
+        self._toggle_timeline_details(not is_simple)
+        if is_simple and self.rightTabs.currentIndex() not in SIMPLE_TABS:
+            self.rightTabs.setCurrentIndex(TAB_TASKS)
+        self.toolRail.set_visible_tabs(SIMPLE_TABS if is_simple else None)
+        self._sync_shell()
         self._update_beginner_guide()
+
+    def _run_command(self, key: str) -> None:
+        """Single entry point for menus, cards, toolbar and the command palette."""
+        window_actions = {
+            "@open": self._dlg_open_file, "@save": self._dlg_save_mdl, "@export": self._dlg_export_format,
+            "@primitive": self._dlg_create_primitive, "@theme": self._toggle_theme, "@mode": self._toggle_ui_mode,
+        }
+        if key in window_actions:
+            window_actions[key]()
+            return
+        cmd = BY_KEY.get(key)
+        if cmd is None:
+            return
+        if cmd.needs_model and not self._ensure_mdl_open(f"{cmd.title}: выберите модель .mdl"):
+            return
+        if self.mdl is not None:
+            self.centerStack.setCurrentIndex(1)
+            self._sync_shell()
+        self._recent_commands = [key] + [k for k in self._recent_commands if k != key][:7]
+        self.settings.setValue("recent_commands", self._recent_commands)
+
+        def tab(i: int):
+            return lambda: self.rightTabs.setCurrentIndex(i)
+
+        handlers = {
+            "optimize": tab(0), "merge_models": tab(1), "team_recolor": tab(2), "geometry": tab(5), "rig": tab(6), "qc_editor": tab(9),
+            "skin_pack": self._open_skin_pack_manager, "skin_kitbash": self._open_skin_kitbash_dlg,
+            "bone_rig_paint": self._open_bone_rig_paint_dlg, "mdl_geom_doctor": self._open_mdl_geom_doctor_dlg,
+            "hitbox_fairplay": self._open_hitbox_fairplay_dlg, "anim_donor": self._open_anim_donor_dlg,
+            "inspect_anim": self._open_inspect_anim_dlg, "seq_events": self._open_seq_events_dlg, "combat_sim": self._open_combat_sim_dlg,
+            "doctor_fairplay": self._open_mdl_doctor_dlg, "validate": self._run_validator_tab, "mdl_diff": self._open_mdl_diff_dlg,
+            "compare": self._dlg_compare_model, "port_3d": self._open_modern_port_dlg, "cso_adapter": self._open_cso_adapter_dlg,
+            "vpw_wizard": self._open_vpw_wizard,
+            "overlay_meshes": self._activate_overlay_mesh_tab, "animated_glow": self._open_animated_glow_dlg,
+            "decal_logo": self._activate_decal_mode, "decal_3d_proj": self._open_decal_3d_proj_dlg, "paint_3d": self._activate_paint_mode,
+            "weapon_skins": self._open_weapon_skin_dlg, "skin_readability": self._open_skin_readability_dlg,
+            "texture_remaster": self._open_texture_remaster_dlg, "material_master": self._open_material_master_dlg,
+            "uv_editor": self._open_uv_editor_dlg, "palette": self._open_palette_dlg, "wad_manager": self._open_wad_dlg,
+            "sprite_studio": self._open_spr_dlg, "crosshair_studio": self._open_crosshair_studio_dlg, "spray_creator": self._open_spray_creator_dlg,
+            "hud_icon_editor": self._open_hud_icon_editor_dlg, "weaponlist_editor": self._open_weaponlist_editor_dlg,
+            "hud_message_designer": self._open_hud_message_designer_dlg,
+            "bsp_studio": self._open_bsp_studio_dlg, "bsp_ad_cleaner": lambda: self._open_bsp_studio_dlg(initial_tab=5),
+            "bsp_batch_ads": lambda: self._open_map_tools_pro_dlg(0), "bsp_entities": lambda: self._open_map_tools_pro_dlg(1),
+            "bsp_overview": lambda: self._open_map_tools_pro_dlg(2), "bsp_spawns_csdm": lambda: self._open_map_tools_pro_dlg(3),
+            "bsp_embed_wads": lambda: self._open_map_tools_pro_dlg(4), "maps_preflight": lambda: self._open_map_tools_pro_dlg(5),
+            "skybox_studio": self._open_skybox_studio_dlg, "sound_studio": self._open_sound_studio_dlg,
+            "server_auditor": self._open_server_auditor_dlg, "fps_profiler": self._open_fps_profiler_dlg, "server_opt": self._open_server_opt,
+            "batch": self._open_batch_dlg, "fastdl_manager": self._open_fastdl_manager_dlg, "motd_builder": self._open_motd_builder_dlg,
+            "export_amxx": self._dlg_export_amxx_all, "weapon_pack": self._open_weapon_pack_dlg, "hats_pack": self._open_hats_pack_dlg,
+            "amxx_plugin": self._open_amxx_gen_dlg, "library": self._open_library_dlg, "render": self._open_render_dlg,
+            "presets_updates": lambda: self._open_presets_updates_dlg(0), "mcp_server": lambda: self._open_mcp_hl1_dlg(0),
+            "hl1_profile": lambda: self._open_mcp_hl1_dlg(1),
+            "anim_editor": lambda: self._open_v38_model_dlg("AnimEditorDialog"), "pose_check": lambda: self._open_v38_model_dlg("PoseCheckDialog"),
+            "cloth_sway": lambda: self._open_v38_model_dlg("SwayDialog"),
+            "precache_counter": self._open_precache_dlg, "build_diff": self._open_build_diff_dlg, "deploy": self._open_deploy_dlg,
+        }
+        handlers[key]()
 
     def _toggle_ui_mode(self) -> None:
         self._apply_ui_mode("pro" if self.ui_mode == "simple" else "simple", save=True)
@@ -4857,7 +4963,7 @@ class SpartaMainWindow(QMainWindow):
     def _open_quick_start_dlg(self) -> None:
         cur_nm = self.mdl.path.name if self.mdl else ""
         dlg = QuickStartWizardDialog(cur_nm, simple_mode=(self.ui_mode == "simple"), parent=self)
-        dlg.actionChosen.connect(self._handle_quick_action)
+        dlg.actionChosen.connect(self._run_command)
         dlg.exec()
         want_simple = dlg.chkSimple.isChecked()
         if want_simple != (self.ui_mode == "simple"):
@@ -4972,7 +5078,7 @@ class SpartaMainWindow(QMainWindow):
         self._activate_overlay_mesh_tab()
         self._ovl_refresh_layers_list(keep_row=len(self._overlay_layers) - 1)
         self._ovl_refresh_gl_preview()
-        self.status.showMessage("🎯 3D-проекция PNG добавлена в слои! Нажмите «Вшить слои в .mdl» или доработайте.")
+        self._say("3D-проекция PNG добавлена в слои. Нажмите «Сохранить слои в модель» или доработайте.")
 
     def _open_animated_glow_dlg(self) -> None:
         dlg = AnimatedGlowDialog(self.mdl, parent=self)
@@ -5027,6 +5133,46 @@ class SpartaMainWindow(QMainWindow):
         dlg.mdlUpdated.connect(lambda p: self._load_mdl(Path(p), preserve_camera=True))
         dlg.exec()
 
+    def _open_v38_model_dlg(self, name: str) -> None:
+        """Animation editor, check on all animations, cloth movement."""
+        from sparta_studio.ui import v38_anim_dialogs
+
+        assert self.mdl is not None
+        try:
+            dlg = getattr(v38_anim_dialogs, name)(self.mdl, parent=self)
+        except Exception as exc:
+            QMessageBox.warning(self, "Окно не открыто", friendly_error(exc))
+            return
+        if hasattr(dlg, "mdlUpdated"):
+            dlg.mdlUpdated.connect(lambda p: self._load_mdl(Path(p), preserve_camera=True))
+        follow: list[str] = []
+        if hasattr(dlg, "toolRequested"):
+            dlg.toolRequested.connect(follow.append)
+        dlg.exec()
+        for key in follow:
+            self._run_command(key)
+
+    def _open_precache_dlg(self) -> None:
+        from sparta_studio.ui.v38_server_dialogs import PrecacheDialog
+
+        PrecacheDialog(parent=self).exec()
+
+    def _open_build_diff_dlg(self) -> None:
+        from sparta_studio.ui.v38_server_dialogs import BuildDiffDialog
+
+        dlg = BuildDiffDialog(parent=self)
+        folders: list[str] = []
+        dlg.deployRequested.connect(folders.append)
+        dlg.compareRequested.connect(lambda a, b: self._open_mdl_diff_dlg((a, b)))
+        dlg.exec()
+        if folders:
+            self._open_deploy_dlg(folders[0])
+
+    def _open_deploy_dlg(self, folder: str = "") -> None:
+        from sparta_studio.ui.v38_server_dialogs import DeployDialog
+
+        DeployDialog(folder, parent=self).exec()
+
     def _open_presets_updates_dlg(self, tab_idx: int = 0) -> None:
         dlg = PresetsAndUpdatesDialog(initial_tab=tab_idx, parent=self)
         dlg.presetLaunchRequested.connect(self._launch_community_preset)
@@ -5065,12 +5211,20 @@ class SpartaMainWindow(QMainWindow):
         dlg.mdlUpdated.connect(lambda p: self._load_mdl(Path(p), preserve_camera=True))
         dlg.exec()
 
+    def _open_weaponlist_editor_dlg(self) -> None:
+        dlg = WeaponListEditorDialog(current_mdl=self.mdl, parent=self)
+        dlg.exec()
+
+    def _open_hud_message_designer_dlg(self) -> None:
+        dlg = HudMessageDesignerDialog(parent=self)
+        dlg.exec()
+
     def _set_validation_profile_key(self, profile_key: str) -> None:
         if hasattr(self, "cbValProfile"):
             idx = self.cbValProfile.findData(profile_key)
             if idx >= 0:
                 self.cbValProfile.setCurrentIndex(idx)
-        self.status.showMessage(f"Профиль валидации: {COMPATIBILITY_PROFILES.get(profile_key, {}).get('name_ru', profile_key)}")
+        self._say(f"Профиль валидации: {COMPATIBILITY_PROFILES.get(profile_key, {}).get('name_ru', profile_key)}")
 
     def _launch_community_preset(self, preset: dict[str, Any]) -> None:
         tool = str(preset.get("tool_action") or preset.get("tool") or "")
@@ -5091,124 +5245,21 @@ class SpartaMainWindow(QMainWindow):
         }
         action = mapping.get(tool)
         if action:
-            self.status.showMessage(f"✨ Загружен пресет «{preset.get('name', '')}» → открываем инструмент...")
-            self._handle_quick_action(action)
-
-    def _handle_quick_action(self, key: str) -> None:
-        if key == "overlay_meshes":
-            self._activate_overlay_mesh_tab()
-        elif key == "decal_3d_proj":
-            self._open_decal_3d_proj_dlg()
-        elif key == "animated_glow":
-            self._open_animated_glow_dlg()
-        elif key == "bone_rig_paint":
-            self._open_bone_rig_paint_dlg()
-        elif key == "texture_remaster":
-            self._open_texture_remaster_dlg()
-        elif key == "anim_donor":
-            self._open_anim_donor_dlg()
-        elif key == "combat_sim":
-            self._open_combat_sim_dlg()
-        elif key == "hats_pack":
-            self._open_hats_pack_dlg()
-        elif key == "fastdl_manager":
-            self._open_fastdl_manager_dlg()
-        elif key == "presets_updates":
-            self._open_presets_updates_dlg(0)
-        elif key == "mcp_server":
-            self._open_mcp_hl1_dlg(0)
-        elif key == "hl1_profile":
-            self._open_mcp_hl1_dlg(1)
-        elif key == "weapon_pack":
-            self._open_weapon_pack_dlg()
-        elif key == "cso_adapter":
-            self._open_cso_adapter_dlg()
-        elif key == "skin_pack":
-            self._open_skin_pack_manager()
-        elif key == "skin_kitbash":
-            self._open_skin_kitbash_dlg()
-        elif key == "sprite_studio":
-            self._open_spr_dlg()
-        elif key == "crosshair_studio":
-            self._open_crosshair_studio_dlg()
-        elif key == "spray_creator":
-            self._open_spray_creator_dlg()
-        elif key == "bsp_studio":
-            self._open_bsp_studio_dlg()
-        elif key == "bsp_ad_cleaner":
-            self._open_bsp_studio_dlg(initial_tab=5)
-        elif key == "bsp_batch_ads":
-            self._open_map_tools_pro_dlg(0)
-        elif key == "bsp_entities":
-            self._open_map_tools_pro_dlg(1)
-        elif key == "bsp_overview":
-            self._open_map_tools_pro_dlg(2)
-        elif key == "bsp_spawns_csdm":
-            self._open_map_tools_pro_dlg(3)
-        elif key == "bsp_embed_wads":
-            self._open_map_tools_pro_dlg(4)
-        elif key == "maps_preflight":
-            self._open_map_tools_pro_dlg(5)
-        elif key == "mdl_geom_doctor":
-            self._open_mdl_geom_doctor_dlg()
-        elif key == "fps_profiler":
-            self._open_fps_profiler_dlg()
-        elif key == "skin_readability":
-            self._open_skin_readability_dlg()
-        elif key == "hud_icon_editor":
-            self._open_hud_icon_editor_dlg()
-        elif key == "motd_builder":
-            self._open_motd_builder_dlg()
-        elif key == "skybox_studio":
-            self._open_skybox_studio_dlg()
-        elif key == "sound_studio":
-            self._open_sound_studio_dlg()
-        elif key == "server_auditor":
-            self._open_server_auditor_dlg()
-        elif key == "team_recolor":
-            if self._ensure_mdl_open("Выберите модель .mdl для перекраски (T / CT / VIP)"):
-                self.rightTabs.setCurrentIndex(2)
-        elif key == "weapon_skins":
-            if self._ensure_mdl_open("Выберите модель оружия .mdl (например v_ak47.mdl)"):
-                self._open_weapon_skin_dlg()
-        elif key == "decal_logo":
-            if self._ensure_mdl_open("Выберите модель .mdl для нанесения надписи или логотипа"):
-                self._activate_decal_mode()
-        elif key == "port_3d":
-            self._open_modern_port_dlg()
-        elif key == "optimize":
-            if self._ensure_mdl_open("Выберите тяжёлую модель .mdl для сжатия полигонов"):
-                self.rightTabs.setCurrentIndex(0)
-        elif key == "doctor_fairplay":
-            if self._ensure_mdl_open("Выберите модель .mdl для проверки и починки"):
-                self._open_mdl_doctor_dlg()
-        elif key == "amxx_plugin":
-            self._open_amxx_gen_dlg()
+            self._say(f"Загружен пресет «{preset.get('name', '')}» → открываем инструмент...")
+            self._run_command(action)
 
     # ------------------------------------------------------------------
     # v3.1.0: Beginner Context Guide Ribbon + Multi-Layer Overlay Meshes (Грим / Свечение / Плазма)
     # ------------------------------------------------------------------
 
     def _update_beginner_guide(self, _tab_idx: int | None = None) -> None:
-        if not hasattr(self, "lblBeginnerGuide"):
-            return
-        if self.mdl is None:
-            self.lblBeginnerGuide.setText(
-                "Шаг 1: Перетащите .mdl / .spr / .bsp / .mp3 в окно или нажмите «Открыть»  →  Шаг 2: Выберите задачу справа."
-            )
-            return
-        idx = self.rightTabs.currentIndex() if hasattr(self, "rightTabs") else 10
-        tips = {
-            0: "Оптимизация Poly: выберите процент сжатия и нажмите «Оптимизировать Poly» — кости и UV-швы защищены.",
-            2: "Перекраска T / CT / VIP: нажмите любой готовый пресет справа — тени, складки и лицо сохраняются автоматически.",
-            3: "Надпись и логотип: выберите зону («Спина» / «Оружие») в 1 клик или кликните прямо по 3D-модели.",
-            4: "3D-Кисть по базовой текстуре: рисуйте ЛКМ по модели (Alt+ЛКМ — «Заплатка / Клон» чтобы стереть старый логотип).",
-            10: f"Открыта {self.mdl.path.name} ({self.mdl.model_role()})  ·  Выберите задачу справа или нажмите «Слои / Грим» сверху.",
-            11: "Слои мешей (оригинал защищён): нажмите «Подогнать картинку PNG» (перетяните готовую картинку прямо на текстуру) или «Экспорт PNG» → авто-синхронизация Ctrl+S → «Вшить в .mdl».",
-        }
-        self.lblBeginnerGuide.setText(
-            tips.get(idx, f"Открыта {self.mdl.path.name} ({self.mdl.model_role()})  ·  ЛКМ: вращать · Колёсико: зум · Ctrl+S: сохранить.")
-        )
+        idx = self.rightTabs.currentIndex()
+        title = TOOL_TITLES[idx]
+        hint = TOOL_HINTS[idx]
+        if idx == TAB_TASKS and self.mdl is not None:
+            hint = f"Открыта {self.mdl.path.name}. Выберите, что с ней сделать."
+        self.lblToolTitle.setText(title)
+        self.lblBeginnerGuide.setText(hint)
 
     def _activate_overlay_mesh_tab(self) -> None:
         if not self._ensure_mdl_open("Выберите модель .mdl (оружие или игрок), на которую нужно добавить слои грима / свечения"):
@@ -5220,53 +5271,40 @@ class SpartaMainWindow(QMainWindow):
 
     def _build_tab_overlay_meshes(self) -> QWidget:
         w = QWidget()
-        w.setMaximumWidth(368)
         lay = QVBoxLayout(w)
         lay.setSpacing(6)
         lay.setContentsMargins(8, 8, 10, 8)
 
-        banner = QLabel(
-            "Многослойные меши поверх модели: наносите грим, светящуюся плазму в обойме (Fullbright), "
-            "неоновую ауру (Additive) или свой 3D-меш — оригинальные текстуры НЕ изменяются."
-        )
-        banner.setWordWrap(True)
-        banner.setStyleSheet(
-            "background: #121B2B; border: 1px solid #22344F; border-left: 3px solid #39D2F7; "
-            "border-radius: 7px; padding: 7px 9px; color: #CEE3FB; font-size: 11px;"
-        )
-        lay.addWidget(banner)
-
         # --- Block 1: Multi-Layer Stack ---
-        gb1 = QGroupBox("1. Слои мешей поверх модели")
+        gb1 = QGroupBox("1. Слои")
         v1 = QVBoxLayout(gb1)
         v1.setSpacing(6)
 
         add_grid = QGridLayout()
         add_grid.setSpacing(5)
-        bAddGlow = QPushButton(" + Свечение")
+        bAddGlow = QPushButton("Свечение")
         bAddGlow.setIcon(get_icon("spark", "#FFFFFF", 15, "#FFE38A"))
-        bAddGlow.setProperty("accent", "sparta")
+        bAddGlow.setProperty("accent", "soft")
         bAddGlow.setMinimumHeight(31)
         bAddGlow.setCursor(Qt.CursorShape.PointingHandCursor)
-        bAddGlow.setToolTip("Новый слой с Fullbright + {masked}: плазма в обойме, светящиеся глаза, неон-грим в темноте!")
+        bAddGlow.setToolTip("Новый слой с Fullbright + {masked}: плазма в обойме, светящиеся глаза, неон-грим в темноте.")
         bAddGlow.clicked.connect(lambda: self._ovl_add_layer("fullbright_masked", auto_paint=True))
 
-        bAddAdd = QPushButton(" + Аура")
+        bAddAdd = QPushButton("Аура")
         bAddAdd.setIcon(get_icon("aura", "#EAFBFF", 15, "#6CE5FF"))
-        bAddAdd.setProperty("accent", "cyan")
         bAddAdd.setMinimumHeight(31)
         bAddAdd.setCursor(Qt.CursorShape.PointingHandCursor)
         bAddAdd.setToolTip("Новый полупрозрачный слой свечения / энергии / огня (чёрный цвет 100% невидим в CS 1.6)")
         bAddAdd.clicked.connect(lambda: self._ovl_add_layer("additive_glow", auto_paint=True))
 
-        bAddMakeup = QPushButton(" + Грим")
+        bAddMakeup = QPushButton("Грим")
         bAddMakeup.setIcon(get_icon("mask", "#D8E5F7", 15, "#F0BA49"))
         bAddMakeup.setMinimumHeight(30)
         bAddMakeup.setCursor(Qt.CursorShape.PointingHandCursor)
         bAddMakeup.setToolTip("Новый слой с честными тенями карты ({masked}): грим на лице, шрамы, кровь, камуфляж")
         bAddMakeup.clicked.connect(lambda: self._ovl_add_layer("normal_masked", auto_paint=True))
 
-        bAddExt3d = QPushButton(" + 3D-меш")
+        bAddExt3d = QPushButton("3D-меш")
         bAddExt3d.setIcon(get_icon("cube", "#D8E5F7", 15, "#5DA6FF"))
         bAddExt3d.setMinimumHeight(30)
         bAddExt3d.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -5287,54 +5325,58 @@ class SpartaMainWindow(QMainWindow):
         self.listOvlLayers.currentRowChanged.connect(self._ovl_on_layer_selected)
         v1.addWidget(self.listOvlLayers)
 
-        lblBaseLock = QLabel("Внизу всегда остаётся оригинал модели (его текстуры защищены)")
+        lblBaseLock = QLabel("Исходная модель всегда остаётся под слоями без изменений.")
         lblBaseLock.setWordWrap(True)
-        lblBaseLock.setStyleSheet("color: #7E92AE; font-size: 10.5px; background: transparent;")
+        set_qss(lblBaseLock, "color: #7E92AE; font-size: 10.5px; background: transparent;")
         v1.addWidget(lblBaseLock)
 
         lr_row = QHBoxLayout()
         lr_row.setSpacing(4)
-        bVis = QPushButton(" Видим.")
-        bVis.setIcon(get_icon("eye", "#D2DDEE", 14, "#39D2F7"))
-        bVis.clicked.connect(self._ovl_toggle_visible)
-        bUp = QPushButton("↑"); bUp.setMaximumWidth(30); bUp.clicked.connect(lambda: self._ovl_move_layer(-1))
-        bDn = QPushButton("↓"); bDn.setMaximumWidth(30); bDn.clicked.connect(lambda: self._ovl_move_layer(1))
-        bDel = QPushButton(" Удал.")
-        bDel.setIcon(get_icon("trash", "#D2DDEE", 14, "#E85D68"))
-        bDel.clicked.connect(self._ovl_delete_layer)
-        lr_row.addWidget(bVis, 1); lr_row.addWidget(bUp); lr_row.addWidget(bDn); lr_row.addWidget(bDel, 1)
+        self.btnOvlVis = QPushButton("Скрыть")
+        self.btnOvlVis.clicked.connect(self._ovl_toggle_visible)
+        self.btnOvlUp = QPushButton(); self.btnOvlUp.setToolTip("Слой выше"); self.btnOvlUp.clicked.connect(lambda: self._ovl_move_layer(-1))
+        self.btnOvlDown = QPushButton(); self.btnOvlDown.setToolTip("Слой ниже"); self.btnOvlDown.clicked.connect(lambda: self._ovl_move_layer(1))
+        for b, icon in ((self.btnOvlUp, "up"), (self.btnOvlDown, "down")):
+            b.setIcon(get_icon(icon, size=16))
+            b.setFixedWidth(38)
+            b.setAccessibleName(b.toolTip())
+        self.btnOvlDel = QPushButton("Удалить")
+        self.btnOvlDel.setIcon(get_icon("trash", size=15, accent="red"))
+        self.btnOvlDel.clicked.connect(self._ovl_delete_layer)
+        lr_row.addWidget(self.btnOvlVis, 1); lr_row.addWidget(self.btnOvlUp); lr_row.addWidget(self.btnOvlDown); lr_row.addWidget(self.btnOvlDel, 1)
+        self._ovl_sync_layer_buttons()
         v1.addLayout(lr_row)
         lay.addWidget(gb1)
 
         # --- Block 2: Fit PNG (Recommended!) / Export PNG + Live Sync / 3D Paint / Color Isolation ---
-        gb2 = QGroupBox("2. Картинка PNG, экспорт или кисть")
+        gb2 = QGroupBox("2. Рисунок")
         v2 = QVBoxLayout(gb2)
         v2.setSpacing(6)
 
-        bFitPng = QPushButton(" Подогнать картинку PNG...")
+        bFitPng = QPushButton("Подогнать картинку PNG...")
         bFitPng.setIcon(get_icon("image_fit", "#FFFFFF", 16, "#FFF2C2"))
         bFitPng.setProperty("accent", "sparta")
         bFitPng.setMinimumHeight(34)
         bFitPng.setCursor(Qt.CursorShape.PointingHandCursor)
         bFitPng.setToolTip(
-            "Самый удобный способ! Откроет визуальный 2D-редактор поверх текстуры + UV-сетки:\n"
-            "перетащите готовый PNG/JPG, уберите фон в 1 клик, подгоните размер/поворот мышью и смотрите живое 3D!"
+            "Самый удобный способ. Откроет визуальный 2D-редактор поверх текстуры + UV-сетки:\n"
+            "перетащите готовый PNG/JPG, уберите фон, подгоните размер/поворот мышью и смотрите живое 3D!"
         )
         bFitPng.clicked.connect(self._ovl_open_png_fitter)
         v2.addWidget(bFitPng)
 
         v34_ovl_row = QHBoxLayout()
         v34_ovl_row.setSpacing(5)
-        bProj3D = QPushButton(" 3D-Проекция PNG...")
+        bProj3D = QPushButton("3D-проекция...")
         bProj3D.setIcon(get_icon("target", "#DCE6F5", 14, "#F0BA49"))
         bProj3D.setCursor(Qt.CursorShape.PointingHandCursor)
-        bProj3D.setToolTip("Бесшовная 3D-проекция PNG прямо по 3D-модели через все швы UV и несколько текстур!")
+        bProj3D.setToolTip("Бесшовная 3D-проекция PNG прямо по 3D-модели через все швы UV и несколько текстур.")
         bProj3D.clicked.connect(self._open_decal_3d_proj_dlg)
 
-        bAnimGlow = QPushButton(" Живая плазма...")
+        bAnimGlow = QPushButton("Живая плазма...")
         bAnimGlow.setIcon(get_icon("bolt", "#DCE6F5", 14, "#00F0FF"))
         bAnimGlow.setCursor(Qt.CursorShape.PointingHandCursor)
-        bAnimGlow.setToolTip("Превратить слой свечения в анимированную живую плазму / огонь / RGB (SkinFamilies + ReAPI)!")
+        bAnimGlow.setToolTip("Превратить слой свечения в анимированную живую плазму / огонь / RGB (SkinFamilies + ReAPI).")
         bAnimGlow.clicked.connect(self._open_animated_glow_dlg)
         v34_ovl_row.addWidget(bProj3D, 1)
         v34_ovl_row.addWidget(bAnimGlow, 1)
@@ -5348,13 +5390,13 @@ class SpartaMainWindow(QMainWindow):
         self.btnOvlExportPng.setToolTip("Экспортировать текстуру, UV-шаблон, прозрачный слой PNG или комплект для Photoshop с авто-обновлением")
         self.btnOvlExportPng.clicked.connect(self._ovl_show_export_png_menu)
 
-        self.btnOvlLiveWatch = QPushButton(" Авто-синхр.")
+        self.btnOvlLiveWatch = QPushButton("Следить за PNG")
         self.btnOvlLiveWatch.setIcon(get_icon("link", "#DCE6F5", 14, "#3BD484"))
         self.btnOvlLiveWatch.setCheckable(True)
         self.btnOvlLiveWatch.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btnOvlLiveWatch.setToolTip(
             "Живая связь с PNG на диске: сохраняете файл в Photoshop / Paint.NET / GIMP (Ctrl+S) —\n"
-            "и 3D-модель в SPARTA Studio обновляется автоматически за полсекунды!"
+            "и 3D-модель в SPARTA Studio обновляется автоматически за полсекунды."
         )
         self.btnOvlLiveWatch.clicked.connect(self._ovl_toggle_live_watch)
         exp_sync_row.addWidget(self.btnOvlExportPng, 1)
@@ -5366,21 +5408,17 @@ class SpartaMainWindow(QMainWindow):
         self.btnOvlPaintMode = QPushButton("Рисовать")
         self.btnOvlPaintMode.setIcon(get_icon("brush", "#EAFBFF", 13, "#6CE5FF"))
         self.btnOvlPaintMode.setCheckable(True)
-        self.btnOvlPaintMode.setProperty("accent", "cyan")
-        self.btnOvlPaintMode.setStyleSheet("padding: 5px 5px; font-size: 11px;")
         self.btnOvlPaintMode.setToolTip("Включить рисование прямо мышью по 3D-модели (правая кнопка — двигать, «Камера» — вращать)")
         self.btnOvlPaintMode.clicked.connect(self._ovl_start_paint)
 
         self.btnOvlPickColorMode = QPushButton("По цвету")
         self.btnOvlPickColorMode.setIcon(get_icon("target", "#DCE6F5", 13, "#F0BA49"))
         self.btnOvlPickColorMode.setCheckable(True)
-        self.btnOvlPickColorMode.setStyleSheet("padding: 5px 5px; font-size: 11px;")
-        self.btnOvlPickColorMode.setToolTip("Кликните по жидкости в обойме / глазам / полосе на 3D-модели — программа сама вырежет эту область в светящийся слой!")
+        self.btnOvlPickColorMode.setToolTip("Кликните по жидкости в обойме / глазам / полосе на 3D-модели — программа сама вырежет эту область в светящийся слой.")
         self.btnOvlPickColorMode.clicked.connect(self._ovl_start_pick_color)
 
         bOrbit = QPushButton("Камера")
         bOrbit.setIcon(get_icon("camera", "#DCE6F5", 13, "#9EB4D1"))
-        bOrbit.setStyleSheet("padding: 5px 5px; font-size: 11px;")
         bOrbit.setToolTip("Вернуться к обычному вращению камеры (Orbit)")
         bOrbit.clicked.connect(self._ovl_orbit_mode)
 
@@ -5398,7 +5436,7 @@ class SpartaMainWindow(QMainWindow):
             bs.setIcon(make_color_dot_icon(s_hex, 13))
             bs.setCursor(Qt.CursorShape.PointingHandCursor)
             bs.setToolTip(f"Выбрать цвет {s_hex} для кисти и перекраски свечения")
-            bs.setStyleSheet(
+            set_qss(bs,
                 f"QPushButton {{ text-align: left; padding: 4px 8px; font-size: 11px; "
                 f"background: #141B28; border: 1px solid #243146; border-radius: 6px; }} "
                 f"QPushButton:hover {{ border-color: {s_hex}; background: #1A2436; }}"
@@ -5409,8 +5447,7 @@ class SpartaMainWindow(QMainWindow):
 
         t_row = QHBoxLayout()
         t_row.setSpacing(4)
-        self.btnOvlCustomCol = QPushButton(" #00F0FF")
-        self.btnOvlCustomCol.setIcon(make_color_dot_icon("#00F0FF", 13))
+        self.btnOvlCustomCol = ColorButton("#00F0FF")
         self.btnOvlCustomCol.clicked.connect(self._ovl_pick_custom_color)
         self.btnOvlEraser = QPushButton(" Ластик")
         self.btnOvlEraser.setIcon(get_icon("eraser", "#DCE6F5", 14, "#F0BA49"))
@@ -5428,13 +5465,13 @@ class SpartaMainWindow(QMainWindow):
         self.spOvlRadius = QSpinBox(); self.spOvlRadius.setRange(1, 64); self.spOvlRadius.setValue(10); self.spOvlRadius.setSuffix(" px")
         self.spOvlHard = QSpinBox(); self.spOvlHard.setRange(10, 100); self.spOvlHard.setValue(75); self.spOvlHard.setSuffix("%")
         br_r = QHBoxLayout()
-        br_r.addWidget(self.spOvlRadius); br_r.addWidget(QLabel("Жёстк.:")); br_r.addWidget(self.spOvlHard)
+        br_r.addWidget(self.spOvlRadius); br_r.addWidget(QLabel("Жёсткость:")); br_r.addWidget(self.spOvlHard)
         f2.addRow("Кисть:", br_r)
 
         self.spOvlTol = QSpinBox(); self.spOvlTol.setRange(4, 90); self.spOvlTol.setValue(36)
-        self.chkOvlConnected = QCheckBox("Только кликнутый участок"); self.chkOvlConnected.setChecked(True)
-        self.chkOvlRecolorIso = QCheckBox("Подкрасить в выбранный цвет")
-        self.chkOvlSym = QCheckBox("Симметрия кисти (X)")
+        self.chkOvlConnected = QCheckBox("Только указанный участок"); self.chkOvlConnected.setChecked(True)
+        self.chkOvlRecolorIso = QCheckBox("Перекрасить в выбранный цвет")
+        self.chkOvlSym = QCheckBox("Рисовать симметрично")
         f2.addRow("Допуск:", self.spOvlTol)
         f2.addRow(self.chkOvlConnected)
         f2.addRow(self.chkOvlRecolorIso)
@@ -5443,11 +5480,11 @@ class SpartaMainWindow(QMainWindow):
 
         png_row = QHBoxLayout()
         png_row.setSpacing(5)
-        bLoadPng = QPushButton(" Быстрая PNG 1:1...")
+        bLoadPng = QPushButton("Загрузить 1:1...")
         bLoadPng.setIcon(get_icon("open", "#DCE6F5", 14, "#39D2F7"))
         bLoadPng.setToolTip("Быстро натянуть готовую прозрачную PNG-маску ровно 1:1 на текущую текстуру слоя")
         bLoadPng.clicked.connect(self._ovl_load_png_mask)
-        bUvPng = QPushButton(" UV-редактор")
+        bUvPng = QPushButton("UV-редактор")
         bUvPng.setIcon(get_icon("hub", "#DCE6F5", 14, "#F0BA49"))
         bUvPng.setToolTip("Открыть 2D UV-редактор и инструменты развёртки")
         bUvPng.clicked.connect(self._open_uv_editor_dlg)
@@ -5456,14 +5493,13 @@ class SpartaMainWindow(QMainWindow):
         lay.addWidget(gb2)
 
         # --- Block 3: Material, Offset, Halo, Dark-Room Test & Binary Bake ---
-        gb3 = QGroupBox("3. Материал слоя, тест в темноте и вшивка")
+        gb3 = QGroupBox("3. Материал и сохранение")
         f3 = QFormLayout(gb3)
         f3.setSpacing(6)
 
         self.cbOvlMat = QComboBox()
         self.cbOvlMat.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.cbOvlMat.setMinimumContentsLength(10)
-        self.cbOvlMat.setMaximumWidth(210)
         for mk, mcfg in OVERLAY_MATERIAL_PRESETS.items():
             self.cbOvlMat.addItem(mcfg["name_ru"], mk)
         self.cbOvlMat.currentIndexChanged.connect(self._ovl_on_props_changed)
@@ -5471,7 +5507,7 @@ class SpartaMainWindow(QMainWindow):
 
         self.lblOvlMatHint = QLabel(OVERLAY_MATERIAL_PRESETS["fullbright_masked"]["hint_ru"])
         self.lblOvlMatHint.setWordWrap(True)
-        self.lblOvlMatHint.setStyleSheet("color: #8CA2BF; font-size: 10.5px; background: transparent;")
+        set_qss(self.lblOvlMatHint, "color: #8CA2BF; font-size: 10.5px; background: transparent;")
         f3.addRow(self.lblOvlMatHint)
 
         self.spOvlOffset = QDoubleSpinBox()
@@ -5493,29 +5529,29 @@ class SpartaMainWindow(QMainWindow):
         oh_row.addWidget(self.spOvlOffset)
         oh_row.addWidget(QLabel("Ореол:"))
         oh_row.addWidget(self.spOvlHalo)
-        f3.addRow("Высота слоёв:", oh_row)
+        f3.addRow("Высота:", oh_row)
 
-        self.btnOvlDarkTest = QPushButton(" Тест свечения в темноте")
-        self.btnOvlDarkTest.setIcon(get_icon("moon", "#DCE6F5", 15, "#39D2F7"))
+        self.btnOvlDarkTest = QPushButton("Проверить в темноте")
+        self.btnOvlDarkTest.setIcon(get_icon("bulb", "#DCE6F5", 15, "#39D2F7"))
         self.btnOvlDarkTest.setCheckable(True)
         self.btnOvlDarkTest.setMinimumHeight(33)
         self.btnOvlDarkTest.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btnOvlDarkTest.setToolTip("Гасит свет в 3D-окне (Тёмный тоннель): базовая модель темнеет, а Fullbright / Additive слои ярко светятся!")
+        self.btnOvlDarkTest.setToolTip("Гасит свет в 3D-окне (Тёмный тоннель): базовая модель темнеет, а Fullbright / Additive слои ярко светятся.")
         self.btnOvlDarkTest.clicked.connect(self._ovl_toggle_dark_test)
         f3.addRow(self.btnOvlDarkTest)
 
-        bBakeOvl = QPushButton(" Вшить все слои в .mdl")
+        bBakeOvl = QPushButton("Сохранить слои в модель")
         bBakeOvl.setIcon(get_icon("save", "#E8FFF1", 16, "#7CF2AD"))
         bBakeOvl.setProperty("accent", "ok")
         bBakeOvl.setMinimumHeight(38)
         bBakeOvl.setCursor(Qt.CursorShape.PointingHandCursor)
-        bBakeOvl.setToolTip("Мгновенно (<0.3 сек, без studiomdl.exe) добавляет новые меши со своими 256-цветными текстурами и флагами в .mdl — оригинал не трогается!")
+        bBakeOvl.setToolTip("Мгновенно (<0.3 сек, без studiomdl.exe) добавляет новые меши со своими 256-цветными текстурами и флагами в .mdl — оригинал не трогается.")
         bBakeOvl.clicked.connect(self._ovl_bake_all_layers)
         f3.addRow(bBakeOvl)
         lay.addWidget(gb3)
 
         # --- Block 4: Existing Baked Meshes Inspector ---
-        gb4 = QGroupBox("4. Меши внутри файла .mdl")
+        gb4 = QGroupBox("4. Меши в файле")
         v4 = QVBoxLayout(gb4)
         v4.setSpacing(5)
         self.listBakedMeshes = QListWidget()
@@ -5524,7 +5560,7 @@ class SpartaMainWindow(QMainWindow):
         self.listBakedMeshes.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.listBakedMeshes.setTextElideMode(Qt.TextElideMode.ElideRight)
         v4.addWidget(self.listBakedMeshes)
-        bRmBaked = QPushButton(" Удалить выбранный слой из .mdl")
+        bRmBaked = QPushButton("Удалить выбранный меш")
         bRmBaked.setIcon(get_icon("trash", "#DCE6F5", 14, "#E85D68"))
         bRmBaked.setToolTip("Безопасно удаляет выбранный оверлей-меш из файла .mdl (базовые меши модели защищены)")
         bRmBaked.clicked.connect(self._ovl_remove_baked_mesh)
@@ -5591,7 +5627,7 @@ class SpartaMainWindow(QMainWindow):
         self._ovl_refresh_layers_list(keep_row=len(self._overlay_layers) - 1)
         if auto_paint:
             self._ovl_start_paint()
-        self._log(f"Добавлен слой '{lyr.name}' ({pr['short_ru']}, высота +{stack_off:.2f}). Рисуйте по 3D или нажмите 🎯!")
+        self._log(f"Добавлен слой '{lyr.name}' ({pr['short_ru']}, высота +{stack_off:.2f}). Рисуйте прямо по модели или выделите область по цвету.")
 
     def _ovl_add_external_mesh_layer(self) -> None:
         if not self._ensure_mdl_open("Сначала откройте базовую модель .mdl"):
@@ -5629,7 +5665,19 @@ class SpartaMainWindow(QMainWindow):
         self._ovl_schedule_preview(10)
         self._log(f"Удалён рабочий слой '{removed.name}'.")
 
+    def _ovl_sync_layer_buttons(self) -> None:
+        row, n = self.listOvlLayers.currentRow(), len(self._overlay_layers)
+        has = 0 <= row < n
+        shown = not has or self._overlay_layers[row].visible
+        self.btnOvlVis.setText("Скрыть" if shown else "Показать")
+        self.btnOvlVis.setIcon(get_icon("eye_off" if shown else "eye", size=15, accent="cyan"))
+        self.btnOvlVis.setEnabled(has)
+        self.btnOvlDel.setEnabled(has)
+        self.btnOvlUp.setEnabled(has and row > 0)
+        self.btnOvlDown.setEnabled(has and row < n - 1)
+
     def _ovl_on_layer_selected(self, row: int) -> None:
+        self._ovl_sync_layer_buttons()
         if not (0 <= row < len(self._overlay_layers)):
             return
         lyr = self._overlay_layers[row]
@@ -5663,8 +5711,7 @@ class SpartaMainWindow(QMainWindow):
     def _ovl_set_color(self, hex_str: str) -> None:
         self._ovl_brush_color = QColor(hex_str)
         hx = self._ovl_brush_color.name().upper()
-        self.btnOvlCustomCol.setText(f" {hx}")
-        self.btnOvlCustomCol.setIcon(make_color_dot_icon(hx, 13))
+        self.btnOvlCustomCol.setText(hx)
         self._ovl_paint_tool = "brush"
         self.btnOvlEraser.setChecked(False)
 
@@ -5687,7 +5734,7 @@ class SpartaMainWindow(QMainWindow):
         if idx >= 0:
             self.cbInteract.setCurrentIndex(idx)
         self.viewport.interaction_mode = "overlay_paint"
-        self.status.showMessage("🎭 Режим рисования слоем: водите ЛКМ прямо по 3D-модели! (ПКМ — сдвиг, кнопка «🎥 Камера» — вращать)")
+        self._say("Режим рисования слоем: водите ЛКМ прямо по 3D-модели. (ПКМ — сдвиг, кнопка «Камера» — вращать)")
 
     def _ovl_start_pick_color(self) -> None:
         if not self.mdl:
@@ -5700,7 +5747,7 @@ class SpartaMainWindow(QMainWindow):
         if idx >= 0:
             self.cbInteract.setCurrentIndex(idx)
         self.viewport.interaction_mode = "overlay_pick_color"
-        self.status.showMessage("🎯 Режим выделения цвета: кликните ЛКМ по жидкости в обойме / глазам / полосе на 3D-модели!")
+        self._say("Режим выделения цвета: кликните ЛКМ по жидкости в обойме / глазам / полосе на 3D-модели.")
 
     def _ovl_orbit_mode(self) -> None:
         self.btnOvlPaintMode.setChecked(False)
@@ -5715,7 +5762,7 @@ class SpartaMainWindow(QMainWindow):
         if lyr and lyr.pop_undo():
             self._ovl_refresh_layers_list(keep_row=self.listOvlLayers.currentRow())
             self._ovl_schedule_preview(10)
-            self.status.showMessage(f"Отменён последний мазок на слое '{lyr.name}'.")
+            self._say(f"Отменён последний мазок на слое '{lyr.name}'.")
 
     def _ovl_load_png_mask(self) -> None:
         if not self.mdl or not self.mdl.textures:
@@ -5759,22 +5806,22 @@ class SpartaMainWindow(QMainWindow):
             if idx >= 0:
                 self.cbLightPreset.setCurrentIndex(idx)
             self.viewport.set_map_lighting_preset("dark_tunnel")
-            self.btnOvlDarkTest.setText(" Вернуть обычный свет студии")
+            self.btnOvlDarkTest.setText("Вернуть обычный свет")
             self.btnOvlDarkTest.setIcon(get_icon("sun", "#F6C85A", 15, "#F6C85A"))
             if hasattr(self, "btnVpDarkTest"):
                 self.btnVpDarkTest.setText("Обычный свет")
                 self.btnVpDarkTest.setIcon(get_icon("sun", "#F6C85A", 14, "#F6C85A"))
-            self.status.showMessage("Включён тест в темноте: базовая модель в тени, а Fullbright / Additive слои ярко светятся.")
+            self._say("Включён тест в темноте: базовая модель в тени, а Fullbright / Additive слои ярко светятся.")
         else:
             idx = self.cbLightPreset.findData(self._ovl_prev_light_key)
             if idx >= 0:
                 self.cbLightPreset.setCurrentIndex(idx)
             self.viewport.set_map_lighting_preset(self._ovl_prev_light_key)
-            self.btnOvlDarkTest.setText(" Тест свечения в темноте")
-            self.btnOvlDarkTest.setIcon(get_icon("moon", "#DCE6F5", 15, "#39D2F7"))
+            self.btnOvlDarkTest.setText("Проверить в темноте")
+            self.btnOvlDarkTest.setIcon(get_icon("bulb", "#DCE6F5", 15, "#39D2F7"))
             if hasattr(self, "btnVpDarkTest"):
-                self.btnVpDarkTest.setText("Тёмный тест")
-                self.btnVpDarkTest.setIcon(get_icon("moon", "#DCE7F7", 14, "#39D2F7"))
+                self.btnVpDarkTest.setText("Тест в темноте")
+                self.btnVpDarkTest.setIcon(get_icon("bulb", "#DCE7F7", 14, "#39D2F7"))
 
     def _ovl_toggle_dark_test(self) -> None:
         self._set_dark_test_state(self.btnOvlDarkTest.isChecked())
@@ -5847,7 +5894,7 @@ class SpartaMainWindow(QMainWindow):
             dilate_px=1,
         )
         if res["pixel_count"] <= 0:
-            self.status.showMessage("🎯 Область не выделилась — попробуйте увеличить «Допуск».")
+            self._say("Область не выделилась — попробуйте увеличить «Допуск».")
             return
         lyr.push_undo()
         existing = lyr.canvases.get(hit.tex_idx)
@@ -5861,8 +5908,8 @@ class SpartaMainWindow(QMainWindow):
             lyr.canvases[hit.tex_idx] = res["rgba"]
         self._ovl_refresh_layers_list(keep_row=self.listOvlLayers.currentRow())
         self._ovl_refresh_gl_preview()
-        self.status.showMessage(
-            f"🎯 Выделено {res['pixel_count']} px ({res['coverage_pct']}%) с текстуры {tex.name} в слой '{lyr.name}'! Нажмите 🌙 чтобы проверить свечение!"
+        self._say(
+            f"Выделено {res['pixel_count']} px ({res['coverage_pct']}%) с текстуры {tex.name} в слой '{lyr.name}'. Проверьте свечение кнопкой «Темнота»."
         )
         self._log(f"Выделение по цвету на {tex.name}: {res['pixel_count']} px ({res['coverage_pct']}%) → слой '{lyr.name}'.")
 
@@ -5874,7 +5921,7 @@ class SpartaMainWindow(QMainWindow):
             QMessageBox.information(
                 self,
                 "Нет рисунка на слоях",
-                "Сначала нарисуйте область на 3D-модели (🖌), выделите цвет детали (🎯), загрузите PNG-маску (🖼) или добавьте 3D-меш (📦)!",
+                "Сначала нарисуйте область на модели, выделите цвет детали, загрузите PNG-маску или добавьте 3D-меш.",
             )
             return
         bp_i = max(0, self.cbBodyPart.currentIndex())
@@ -5887,8 +5934,8 @@ class SpartaMainWindow(QMainWindow):
             self._ovl_orbit_mode()
             self._load_mdl(Path(res["mdl_path"]), preserve_camera=True)
             lines = [
-                f"✅ Добавлено новых мешей: {res['added_meshes']} (+{res['added_tris']} полиг., +{res['added_verts']} верш.)",
-                f"Оригинальные текстуры: 100% НЕ ТРОНУТЫ | Всего текстур: {res['texture_count']} | Анимаций: {res['sequences_count']}",
+                f"Добавлено новых мешей: {res['added_meshes']} (+{res['added_tris']} полиг., +{res['added_verts']} верш.)",
+                f"Оригинальные текстуры: 100% не тронуты | Всего текстур: {res['texture_count']} | Анимаций: {res['sequences_count']}",
                 f"Утечка синей каймы #0000FF: {res['blue_halo_leaks']}",
             ]
             if res["overflow_bodyparts"]:
@@ -5896,8 +5943,8 @@ class SpartaMainWindow(QMainWindow):
             lines.append("")
             for lr in res["layer_reports"]:
                 lines.append(f"• {lr['name']} ({lr['material']}): {lr['texture']} — {lr['tris']} полиг.")
-            lines.append("\nНажмите 🌙 «Проверить свечение в темноте» или сохраните готовый .mdl через Ctrl+S!")
-            QMessageBox.information(self, "Слои мешей успешно вшиты в .mdl!", "\n".join(lines))
+            lines.append("\nНажмите «Проверить свечение в темноте» или сохраните готовый .mdl через Ctrl+S!")
+            QMessageBox.information(self, "Слои мешей успешно вшиты в .mdl", "\n".join(lines))
 
         self._run_async(
             f"Бинарная вшивка {len(active)} слоёв мешей в .mdl...",
@@ -5925,8 +5972,8 @@ class SpartaMainWindow(QMainWindow):
         sel_body = list(self.viewport.primary.selected_body) if self.viewport.primary else None
         rows = inspect_mdl_mesh_layers(self.mdl, bp_idx=bp_i, sm_idx=sm_i, skin_family=sf, selected_body=sel_body)
         for r in rows:
-            tag = "✨ СЛОЙ" if r["is_overlay"] else "🔒 БАЗА"
-            it = QListWidgetItem(f"{tag} | {r['tex_name']} [{r['flags_str']}] ({r['tris']} tris)")
+            tag = "Слой" if r["is_overlay"] else "База"
+            it = QListWidgetItem(f"{tag} | {r['tex_name']} [{r['flags_str']}] ({r['tris']} полиг.)")
             it.setData(Qt.ItemDataRole.UserRole, r)
             self.listBakedMeshes.addItem(it)
 
@@ -5935,7 +5982,7 @@ class SpartaMainWindow(QMainWindow):
             return
         it = self.listBakedMeshes.currentItem()
         if it is None:
-            QMessageBox.information(self, "Удаление меша", "Выберите добавленный меш (✨ СЛОЙ) в списке выше.")
+            QMessageBox.information(self, "Удаление меша", "Выберите добавленный меш (с пометкой «Слой») в списке выше.")
             return
         meta = it.data(Qt.ItemDataRole.UserRole)
         if not meta:
@@ -5955,7 +6002,7 @@ class SpartaMainWindow(QMainWindow):
             self._load_mdl(out_p, preserve_camera=True)
             self._log(f"Удалён меш '{meta['tex_name']}' из модели (Undo доступен через Ctrl+Z).")
         except Exception as exc:
-            QMessageBox.warning(self, "Удаление меша", str(exc))
+            QMessageBox.warning(self, "Удаление меша", friendly_error(exc))
 
     # ------------------------------------------------------------------
     # v3.3.0: 1-Click PNG Export (Left Dock + Layers Tab), Visual PNG Fitter & Live Ctrl+S Sync
@@ -5971,7 +6018,7 @@ class SpartaMainWindow(QMainWindow):
         a_fit = menu.addAction(get_icon("image_fit", "#DCE6F5", 14, "#F0BA49"), "Подогнать картинку PNG на слой (Грим / Свечение)...")
         a_kit = menu.addAction(get_icon("link", "#DCE6F5", 14, "#3BD484"), "Комплект для Photoshop/Paint.NET + Авто-обновление (Ctrl+S)...")
         menu.addSeparator()
-        a_all = menu.addAction(get_icon("open", "#DCE6F5", 14, "#39D2F7"), "Экспортировать ВСЕ текстуры модели в папку (PNG)...")
+        a_all = menu.addAction(get_icon("open", "#DCE6F5", 14, "#39D2F7"), "Экспортировать все текстуры модели в папку (PNG)...")
         a_rep = menu.addAction(get_icon("save", "#DCE6F5", 14, "#F0BA49"), "Заменить базовую текстуру из PNG/BMP...")
 
         chosen = menu.exec_(self.listTextures.viewport().mapToGlobal(pos))
@@ -6003,7 +6050,7 @@ class SpartaMainWindow(QMainWindow):
             return
         tex.to_pil_rgba().save(p, format="PNG")
         self._log(f"Текстура [{t_idx}] {tex.name} ({tex.width}×{tex.height}) экспортирована в PNG: {p}")
-        self.status.showMessage(f"PNG сохранён: {Path(p).name} ({tex.width}×{tex.height})")
+        self._say(f"PNG сохранён: {Path(p).name} ({tex.width}×{tex.height})")
 
     def _export_selected_texture_uv_png_quick(self) -> None:
         if not self.mdl or not self.mdl.textures:
@@ -6020,7 +6067,7 @@ class SpartaMainWindow(QMainWindow):
         im = render_uv_wireframe_png(self.mdl, t_idx, skin_family=sf, include_texture=True, scale=2)
         im.save(p, format="PNG")
         self._log(f"Текстура + UV-сетка [{t_idx}] {tex.name} сохранены в PNG ({im.width}×{im.height}): {p}")
-        self.status.showMessage(f"PNG + UV сохранён: {Path(p).name}")
+        self._say(f"PNG + UV сохранён: {Path(p).name}")
 
     def _export_all_textures_png_quick(self) -> None:
         if not self.mdl or not self.mdl.textures:
@@ -6076,7 +6123,7 @@ class SpartaMainWindow(QMainWindow):
         self._ovl_refresh_gl_preview()
         if accepted:
             self._log(f"Картинка PNG подогнана и применена на слой '{lyr.name}' (текстура #{dlg.tex_idx}).")
-            self.status.showMessage(
+            self._say(
                 f"Картинка PNG применена на слой '{lyr.name}'! Нажмите «Тёмный тест» или «Вшить все слои в .mdl»."
             )
 
@@ -6122,7 +6169,7 @@ class SpartaMainWindow(QMainWindow):
             im = Image.new("RGBA", (tex.width, tex.height), (0, 0, 0, 0))
         im.save(p, format="PNG")
         self._log(f"Прозрачный PNG слоя сохранён ({tex.width}×{tex.height}): {p}")
-        self.status.showMessage(f"Слой сохранён в PNG: {Path(p).name}")
+        self._say(f"Слой сохранён в PNG: {Path(p).name}")
 
     def _ovl_export_photoshop_kit_and_watch(self) -> None:
         if not self.mdl or not self.mdl.textures:
@@ -6149,15 +6196,15 @@ class SpartaMainWindow(QMainWindow):
             f"Сохранены 3 файла для редактирования в Photoshop / Paint.NET / GIMP:\n"
             f"• {Path(res['base_png']).name} — чистая база ({tex.width}×{tex.height})\n"
             f"• {Path(res['uv_png']).name} — база с UV-сеткой (ориентир)\n"
-            f"• {Path(res['layer_png']).name} — ваш прозрачный слой (СВЯЗАН С 3D!)\n\n"
+            f"• {Path(res['layer_png']).name} — ваш прозрачный слой (связан с 3D!)\n\n"
             f"Как работать: наложите картинку поверх базы в редакторе, скройте базу и нажмите Ctrl+S в файл "
-            f"«{Path(res['layer_png']).name}» — 3D-модель в SPARTA Studio обновится сама через полсекунды!",
+            f"«{Path(res['layer_png']).name}» — 3D-модель в SPARTA Studio обновится сама через полсекунды.",
         )
 
     def _ovl_toggle_live_watch(self) -> None:
         if not self.btnOvlLiveWatch.isChecked():
             self._ovl_stop_live_watch()
-            self.status.showMessage("Авто-синхронизация PNG выключена.")
+            self._say("Авто-синхронизация PNG выключена.")
             return
         if not self.mdl or not self.mdl.textures:
             self._ovl_stop_live_watch()
@@ -6212,7 +6259,7 @@ class SpartaMainWindow(QMainWindow):
             self.btnOvlLiveWatch.blockSignals(True)
             self.btnOvlLiveWatch.setChecked(False)
             self.btnOvlLiveWatch.setProperty("accent", "")
-            self.btnOvlLiveWatch.setText(" Авто-синхр.")
+            self.btnOvlLiveWatch.setText("Следить за PNG")
             self.btnOvlLiveWatch.style().unpolish(self.btnOvlLiveWatch)
             self.btnOvlLiveWatch.style().polish(self.btnOvlLiveWatch)
             self.btnOvlLiveWatch.blockSignals(False)
@@ -6246,5 +6293,5 @@ class SpartaMainWindow(QMainWindow):
         target_lyr.canvases[self._ovl_watch_tex_idx] = arr
         self._ovl_refresh_layers_list(keep_row=self.listOvlLayers.currentRow())
         self._ovl_refresh_gl_preview()
-        self.status.showMessage(f"Авто-синхронизация: обновлено из {p.name} ({time.strftime('%H:%M:%S')})")
+        self._say(f"Авто-синхронизация: обновлено из {p.name} ({time.strftime('%H:%M:%S')})")
         self._log(f"Авто-синхронизация PNG: подгружены изменения из {p.name}")
