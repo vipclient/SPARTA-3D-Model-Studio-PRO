@@ -16,13 +16,13 @@
 <h3>
   <a href="../../releases/latest">📥 Скачать готовую программу (.EXE / Linux)</a>
   &nbsp;&nbsp;·&nbsp;&nbsp;
-  <a href="#-встроенный-mcp-сервер-для-ии-агентов-new-v360">🤖 MCP для ИИ</a>
+  <a href="docs/USER_MANUAL_RU.md">📘 Подробный гайд</a>
+  &nbsp;&nbsp;·&nbsp;&nbsp;
+  <a href="#-встроенный-mcp-сервер-для-ии-агентов-23-инструмента-в-v370">🤖 MCP для ИИ</a>
   &nbsp;&nbsp;·&nbsp;&nbsp;
   <a href="#галерея-интерфейса">🖼 Скриншоты</a>
   &nbsp;&nbsp;·&nbsp;&nbsp;
   <a href="#полный-список-всех-возможностей-программы">🚀 Возможности</a>
-  &nbsp;&nbsp;·&nbsp;&nbsp;
-  <a href="#запуск-из-исходного-кода">💻 Исходный код</a>
 </h3>
 
 <br />
@@ -507,7 +507,7 @@ SPARTA_3D_Model_Studio_PRO/
 ## 📖 Документация
 
 - 🤖 [Встроенный MCP-сервер для ИИ-агентов (23 инструмента)](docs/MCP_SERVER_RU.md)
-- 📘 [Руководство пользователя (RU)](docs/USER_MANUAL_RU.md)
+- 📘 **[Подробный гайд по всем функциям v3.7.0 (RU)](docs/USER_MANUAL_RU.md)**
 - 📋 [Полная история обновлений (CHANGELOG)](docs/CHANGELOG.md)
 - 🔧 [Руководство по сборке](docs/BUILD_GUIDE.md)
 - ⚖️ [Лицензии сторонних библиотек](docs/LICENSES.md)
