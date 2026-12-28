@@ -243,8 +243,25 @@ def _tool_mdl_validate(args: dict[str, Any]) -> dict[str, Any]:
         ],
     }
     if check_hitboxes:
-        from sparta_studio.core.v14_tools import analyze_player_hitbox_fairplay
-        payload["hitbox_fairplay"] = analyze_player_hitbox_fairplay(mdl_path)
+        from sparta_studio.core.v14_tools import analyze_player_hitbox_fairplay, compare_hitboxes_dynamic
+
+        ref_path = args.get("reference_mdl_path")
+        if ref_path:
+            payload["hitbox_fairplay"] = analyze_player_hitbox_fairplay(mdl_path, ref_player_mdl=str(ref_path))
+            if bool(args.get("dynamic_hitboxes", True)):
+                payload["hitbox_dynamic"] = compare_hitboxes_dynamic(
+                    mdl_path,
+                    str(ref_path),
+                    sequence=args.get("sequence"),
+                    num_phase_samples=int(args.get("phase_samples", 5)),
+                )
+        elif rep.profile_key == "hl1_valve":
+            payload["hitbox_fairplay"] = {
+                "skipped": True,
+                "reason": "Для Half-Life 1 (hl1_valve) укажите reference_mdl_path (например valve/models/player/barney/barney.mdl или оригинальную модель) — CS 1.6 sas.mdl не применяется по умолчанию.",
+            }
+        else:
+            payload["hitbox_fairplay"] = analyze_player_hitbox_fairplay(mdl_path)
     return _text_result(payload)
 
 
@@ -253,7 +270,8 @@ def _tool_mdl_compare(args: dict[str, Any]) -> dict[str, Any]:
 
     mdl_a = str(args["mdl_a_path"])
     mdl_b = str(args["mdl_b_path"])
-    rep = compare_mdl_deep(mdl_a, mdl_b)
+    profile = str(args.get("profile", "auto"))
+    rep = compare_mdl_deep(mdl_a, mdl_b, profile_key=profile)
     md = format_mdl_diff_markdown(rep)
     return _text_result({"diff": rep, "markdown_summary": md})
 
@@ -278,12 +296,14 @@ def _tool_mdl_render(args: dict[str, Any]) -> dict[str, Any]:
         width=int(args.get("width", 640)),
         height=int(args.get("height", 480)),
         fov_deg=float(args["fov_deg"]) if args.get("fov_deg") is not None else None,
+        goldsrc_horizontal_fov=float(args["goldsrc_horizontal_fov"]) if args.get("goldsrc_horizontal_fov") is not None else None,
         camera_preset=str(args.get("camera_preset", "iso")),
         yaw_deg=float(args["yaw_deg"]) if args.get("yaw_deg") is not None else None,
         pitch_deg=float(args["pitch_deg"]) if args.get("pitch_deg") is not None else None,
         distance_mult=float(args.get("distance_mult", 1.0)),
         sequence=args.get("sequence", "auto"),
         frame=int(args.get("frame", 0)),
+        animation_phase=float(args["animation_phase"]) if args.get("animation_phase") is not None else None,
         body_selection=args.get("body_selection"),
         skin_family=int(args.get("skin_family", 0)),
         lighting_preset=str(args.get("lighting_preset", "studio")),
@@ -317,8 +337,11 @@ def _tool_mdl_render_sheet(args: dict[str, Any]) -> dict[str, Any]:
         cell_width=int(args.get("cell_width", 420)),
         cell_height=int(args.get("cell_height", 340)),
         fov_deg=float(args["fov_deg"]) if args.get("fov_deg") is not None else None,
+        goldsrc_horizontal_fov=float(args["goldsrc_horizontal_fov"]) if args.get("goldsrc_horizontal_fov") is not None else None,
         sequence=args.get("sequence", "auto"),
         frame=int(args.get("frame", 0)),
+        animation_phase=float(args["animation_phase"]) if args.get("animation_phase") is not None else None,
+        shared_camera=bool(args.get("shared_camera", True)),
         lighting_preset=str(args.get("lighting_preset", "studio")),
         show_bones=bool(args.get("show_bones", False)),
         show_hitboxes=bool(args.get("show_hitboxes", False)),
@@ -1019,8 +1042,147 @@ def _tool_hl1_cs16_detect_profile(args: dict[str, Any]) -> dict[str, Any]:
     return _text_result(out)
 
 
+def _tool_bsp_clipnodes_edit(args: dict[str, Any]) -> dict[str, Any]:
+    from PIL import Image
+    from sparta_studio.core.v39_bsp_csg import (
+        BspV30Document,
+        carve_walkable_corridor,
+        edit_bsp_clipnodes,
+        render_clipnode_slice_rgba,
+        validate_bsp_structure,
+    )
+
+    bsp_p = Path(str(args["bsp_path"])).resolve()
+    action = str(args.get("action", "carve_passage"))
+    if action == "validate":
+        doc = BspV30Document.from_file(bsp_p)
+        return _text_result({"bsp_path": str(bsp_p), "validation": validate_bsp_structure(doc)})
+
+    if action == "render_slice":
+        doc = BspV30Document.from_file(bsp_p)
+        hull_idx = int(args.get("hull_idx", 1))
+        z_level = float(args.get("z_level", 40.0))
+        size = int(args.get("size", 512))
+        rgba, bounds = render_clipnode_slice_rgba(doc, model_idx=int(args.get("model_idx", 0)), hull_idx=hull_idx, z_level=z_level, width=size, height=size)
+        out_png = Path(str(args["out_path"])) if args.get("out_path") else Path(tempfile.gettempdir()) / f"{bsp_p.stem}_hull{hull_idx}_z{int(z_level)}.png"
+        Image.fromarray(rgba, mode="RGBA").save(out_png)
+        return _image_and_text_result(
+            {"bsp_path": str(bsp_p), "hull_idx": hull_idx, "z_level": z_level, "bounds_xy": list(bounds), "png_path": str(out_png)},
+            out_png,
+            include_image_base64=bool(args.get("include_image_base64", True)),
+        )
+
+    out_p = Path(str(args.get("out_bsp_path") or bsp_p.with_name(f"{bsp_p.stem}_csg.bsp"))).resolve()
+    if action == "corridor_ab":
+        res = carve_walkable_corridor(
+            bsp_p,
+            out_p,
+            point_a=args["point_a"],
+            point_b=args["point_b"],
+            corridor_half_width=float(args.get("corridor_half_width", 24.0)),
+            corridor_half_height=float(args.get("corridor_half_height", 40.0)),
+            model_idx=int(args.get("model_idx", 0)),
+            also_edit_hull0=bool(args.get("also_edit_hull0", False)),
+            create_backup=bool(args.get("create_backup", True)),
+        )
+        return _text_result(res)
+
+    res = edit_bsp_clipnodes(
+        bsp_p,
+        out_p,
+        operation=action,
+        bmin=args["bmin"],
+        bmax=args["bmax"],
+        model_idx=int(args.get("model_idx", 0)),
+        hulls=tuple(int(h) for h in args.get("hulls", [1, 2, 3])),
+        carve_mode=str(args.get("carve_mode", "player_tunnel")),
+        pass_axis=str(args.get("pass_axis", "auto")),
+        also_edit_hull0=bool(args.get("also_edit_hull0", False)),
+        create_backup=bool(args.get("create_backup", True)),
+    )
+    return _text_result(res)
+
+
+def _tool_bsp_mdl_collider_build(args: dict[str, Any]) -> dict[str, Any]:
+    from sparta_studio.core.v39_bsp_csg import (
+        build_mdl_bsp_collider,
+        list_bsp_mdl_entities,
+        rebuild_submodel_bsp_hulls,
+    )
+
+    bsp_p = Path(str(args["bsp_path"])).resolve()
+    action = str(args.get("action", "build_from_mdl"))
+    if action == "list_mdl_entities":
+        return _text_result({"bsp_path": str(bsp_p), "mdl_entities": list_bsp_mdl_entities(bsp_p)})
+
+    out_p = Path(str(args.get("out_bsp_path") or bsp_p.with_name(f"{bsp_p.stem}_collider.bsp"))).resolve()
+    if action == "rebuild_submodel":
+        res = rebuild_submodel_bsp_hulls(
+            bsp_p,
+            out_p,
+            model_idx=int(args["target_model_idx"]),
+            max_planes=int(args.get("max_planes", 32)),
+            create_backup=bool(args.get("create_backup", True)),
+        )
+        return _text_result(res)
+
+    res = build_mdl_bsp_collider(
+        bsp_p,
+        Path(str(args["mdl_path"])).resolve(),
+        out_p,
+        origin=args.get("origin", [0.0, 0.0, 0.0]),
+        angles_deg=args.get("angles_deg", [0.0, 0.0, 0.0]),
+        scale=float(args.get("scale", 1.0)),
+        decomposition=str(args.get("decomposition", "convex_hull")),
+        mode=str(args.get("mode", "bake_into_worldspawn")),
+        target_model_idx=int(args.get("target_model_idx", 0)),
+        max_planes_per_part=int(args.get("max_planes_per_part", 24)),
+        also_build_hull0=bool(args.get("also_build_hull0", True)),
+        create_backup=bool(args.get("create_backup", True)),
+    )
+    return _text_result(res)
+
+
+def _tool_bsp_models_merge(args: dict[str, Any]) -> dict[str, Any]:
+    from sparta_studio.core.v39_bsp_csg import (
+        list_bsp_submodels,
+        merge_bsp_models,
+        merge_external_bsp_model,
+    )
+
+    bsp_p = Path(str(args["bsp_path"])).resolve()
+    action = str(args.get("action", "merge_internal"))
+    if action == "list_submodels":
+        return _text_result({"bsp_path": str(bsp_p), "submodels": list_bsp_submodels(bsp_p)})
+
+    out_p = Path(str(args.get("out_bsp_path") or bsp_p.with_name(f"{bsp_p.stem}_merged.bsp"))).resolve()
+    if action == "merge_external":
+        res = merge_external_bsp_model(
+            bsp_p,
+            Path(str(args["source_bsp_path"])).resolve(),
+            out_p,
+            source_model_idx=int(args.get("source_model_idx", 1)),
+            target_model_idx=int(args.get("target_model_idx", 0)),
+            offset=args.get("offset", [0.0, 0.0, 0.0]),
+            merge_clipnodes=bool(args.get("merge_clipnodes", True)),
+            create_backup=bool(args.get("create_backup", True)),
+        )
+        return _text_result(res)
+
+    res = merge_bsp_models(
+        bsp_p,
+        out_p,
+        source_model_idx=int(args["source_model_idx"]),
+        target_model_idx=int(args.get("target_model_idx", 0)),
+        merge_clipnodes=bool(args.get("merge_clipnodes", True)),
+        remove_source_entity=bool(args.get("remove_source_entity", True)),
+        create_backup=bool(args.get("create_backup", True)),
+    )
+    return _text_result(res)
+
+
 # ---------------------------------------------------------------------------
-# Tool Registry (15 tools covering all 5 priorities + HL1)
+# Tool Registry (28 tools covering all 5 priorities + HL1 + BSP CSG)
 # ---------------------------------------------------------------------------
 
 MCP_TOOLS: list[dict[str, Any]] = [
@@ -1049,7 +1211,11 @@ MCP_TOOLS: list[dict[str, Any]] = [
             "properties": {
                 "mdl_path": {"type": "string", "description": "Path to .mdl file."},
                 "profile": {"type": "string", "enum": ["auto", "steam_cs16", "hl1_valve", "classic_goldsrc", "extended_engine"], "default": "auto"},
-                "check_hitboxes": {"type": "boolean", "default": False, "description": "Run CS 1.6 player hitbox FairPlay alignment check."},
+                "check_hitboxes": {"type": "boolean", "default": False, "description": "Run player hitbox FairPlay alignment check."},
+                "reference_mdl_path": {"type": "string", "description": "Optional custom reference .mdl for hitbox comparison (recommended for Half-Life 1 / custom skeletons)."},
+                "dynamic_hitboxes": {"type": "boolean", "default": True, "description": "When reference_mdl_path is provided, also compute dynamic per-hitgroup Max & RMS deviation across normalized animation phases."},
+                "sequence": {"description": "Optional animation sequence name or index for dynamic hitbox check."},
+                "phase_samples": {"type": "integer", "default": 5, "description": "Number of normalized animation phases (0.0..1.0) to sample per sequence."},
             },
             "required": ["mdl_path"],
         },
@@ -1065,6 +1231,7 @@ MCP_TOOLS: list[dict[str, Any]] = [
             "properties": {
                 "mdl_a_path": {"type": "string", "description": "Path to original/baseline .mdl."},
                 "mdl_b_path": {"type": "string", "description": "Path to modified/target .mdl."},
+                "profile": {"type": "string", "enum": ["auto", "steam_cs16", "hl1_valve", "classic_goldsrc", "extended_engine"], "default": "auto"},
             },
             "required": ["mdl_a_path", "mdl_b_path"],
         },
@@ -1082,13 +1249,15 @@ MCP_TOOLS: list[dict[str, Any]] = [
                 "out_png_path": {"type": "string", "description": "Optional output PNG path (defaults to temp folder)."},
                 "width": {"type": "integer", "default": 640},
                 "height": {"type": "integer", "default": 480},
-                "fov_deg": {"type": "number", "description": "Vertical FOV in degrees (15..130). Defaults to 74 for fpv and 52 for orbit."},
+                "fov_deg": {"type": "number", "description": "Vertical FOV in degrees (15..130). Defaults to 73.74 (GoldSrc default_fov 90 @ 4:3) for fpv and 52 for orbit."},
+                "goldsrc_horizontal_fov": {"type": "number", "description": "Optional GoldSrc default_fov (e.g. 90) — automatically converted to exact 4:3 vertical FOV."},
                 "camera_preset": {"type": "string", "enum": ["iso", "front", "back", "left", "right", "top", "bottom", "fpv"], "default": "iso"},
                 "yaw_deg": {"type": "number", "description": "Optional custom camera yaw in degrees."},
                 "pitch_deg": {"type": "number", "description": "Optional custom camera pitch in degrees (-88..88)."},
                 "distance_mult": {"type": "number", "default": 1.0},
                 "sequence": {"description": "Animation sequence index (int) or label name (string), or 'auto'."},
                 "frame": {"type": "integer", "default": 0, "description": "Animation frame index."},
+                "animation_phase": {"type": "number", "description": "Normalized animation phase (0.0..1.0), overrides frame for consistent cross-model comparison."},
                 "skin_family": {"type": "integer", "default": 0},
                 "lighting_preset": {"type": "string", "enum": ["studio", "de_dust2", "de_inferno", "dark_tunnel", "nvg", "muzzle_flash"], "default": "studio"},
                 "fpv_mirror_x": {"type": "boolean", "default": False, "description": "Mirror X in FPV mode (cl_righthand 1 preview for CS 1.6 v_* models)."},
@@ -1116,8 +1285,11 @@ MCP_TOOLS: list[dict[str, Any]] = [
                 "cell_width": {"type": "integer", "default": 420},
                 "cell_height": {"type": "integer", "default": 340},
                 "fov_deg": {"type": "number"},
+                "goldsrc_horizontal_fov": {"type": "number"},
                 "sequence": {"description": "Sequence index or name, or 'auto'."},
                 "frame": {"type": "integer", "default": 0},
+                "animation_phase": {"type": "number", "description": "Normalized animation phase (0.0..1.0) so sequences of different frame counts align identically in compare mode."},
+                "shared_camera": {"type": "boolean", "default": True, "description": "Use one unified camera bounding box for both panels in compare mode."},
                 "lighting_preset": {"type": "string", "enum": ["studio", "de_dust2", "de_inferno", "dark_tunnel", "nvg", "muzzle_flash"], "default": "studio"},
                 "show_bones": {"type": "boolean", "default": False},
                 "show_hitboxes": {"type": "boolean", "default": False},
@@ -1529,6 +1701,78 @@ MCP_TOOLS: list[dict[str, Any]] = [
             },
         },
         "handler": _tool_hud_message_generate,
+    },
+    {
+        "name": "bsp_clipnodes_edit",
+        "priority": 5,
+        "category_ru": "5. Аудит карт (.bsp), FastDL и сервера",
+        "description": "GoldSrc BSP v30 Clipnode/Node CSG Editor: carve walkable passages through walls/clip barriers ('carve_passage' / 'corridor_ab'), add solid clip blockers ('add_solid_clip'), render 2D Hull 0-3 cross-sections ('render_slice'), or validate BSP limits ('validate').",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "bsp_path": {"type": "string"},
+                "out_bsp_path": {"type": "string"},
+                "action": {"type": "string", "enum": ["carve_passage", "add_solid_clip", "corridor_ab", "render_slice", "validate"], "default": "carve_passage"},
+                "bmin": {"type": "array", "items": {"type": "number"}},
+                "bmax": {"type": "array", "items": {"type": "number"}},
+                "point_a": {"type": "array", "items": {"type": "number"}},
+                "point_b": {"type": "array", "items": {"type": "number"}},
+                "model_idx": {"type": "integer", "default": 0},
+                "carve_mode": {"type": "string", "enum": ["player_tunnel", "raw_hull_space"], "default": "player_tunnel"},
+                "pass_axis": {"type": "string", "enum": ["auto", "x", "y", "z", "all"], "default": "auto"},
+                "also_edit_hull0": {"type": "boolean", "default": False},
+                "hull_idx": {"type": "integer", "default": 1},
+                "z_level": {"type": "number", "default": 40.0},
+            },
+            "required": ["bsp_path"],
+        },
+        "handler": _tool_bsp_clipnodes_edit,
+    },
+    {
+        "name": "bsp_mdl_collider_build",
+        "priority": 5,
+        "category_ru": "5. Аудит карт (.bsp), FastDL и сервера",
+        "description": "Reconstruct GoldSrc BSP Hull 0/1/2/3 nodes & clipnodes for an imported .mdl model (with GoldSrc bevel planes & Minkowski expansion) and bake into worldspawn, create a *N func_wall, or rebuild an existing *N submodel's hulls.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "bsp_path": {"type": "string"},
+                "mdl_path": {"type": "string"},
+                "out_bsp_path": {"type": "string"},
+                "action": {"type": "string", "enum": ["build_from_mdl", "rebuild_submodel", "list_mdl_entities"], "default": "build_from_mdl"},
+                "origin": {"type": "array", "items": {"type": "number"}},
+                "angles_deg": {"type": "array", "items": {"type": "number"}},
+                "scale": {"type": "number", "default": 1.0},
+                "decomposition": {"type": "string", "enum": ["convex_hull", "per_bodypart", "aabb"], "default": "convex_hull"},
+                "mode": {"type": "string", "enum": ["bake_into_worldspawn", "new_submodel_func_wall", "rebuild_existing_submodel"], "default": "bake_into_worldspawn"},
+                "target_model_idx": {"type": "integer", "default": 0},
+                "also_build_hull0": {"type": "boolean", "default": True},
+            },
+            "required": ["bsp_path"],
+        },
+        "handler": _tool_bsp_mdl_collider_build,
+    },
+    {
+        "name": "bsp_models_merge",
+        "priority": 5,
+        "category_ru": "5. Аудит карт (.bsp), FastDL и сервера",
+        "description": "Merge two GoldSrc BSP v30 brush models together (*A + *B -> *A) or bake a submodel (*N) / external .bsp model directly into worldspawn (*0) with exact Hull 0-3 CSG union, marksurfaces, and symmetric RLE PVS repacking.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "bsp_path": {"type": "string"},
+                "source_bsp_path": {"type": "string"},
+                "out_bsp_path": {"type": "string"},
+                "action": {"type": "string", "enum": ["merge_internal", "merge_external", "list_submodels"], "default": "merge_internal"},
+                "source_model_idx": {"type": "integer", "default": 1},
+                "target_model_idx": {"type": "integer", "default": 0},
+                "offset": {"type": "array", "items": {"type": "number"}},
+                "merge_clipnodes": {"type": "boolean", "default": True},
+                "remove_source_entity": {"type": "boolean", "default": True},
+            },
+            "required": ["bsp_path"],
+        },
+        "handler": _tool_bsp_models_merge,
     },
 ]
 

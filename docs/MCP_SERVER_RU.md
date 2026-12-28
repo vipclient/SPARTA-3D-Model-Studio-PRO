@@ -1,4 +1,4 @@
-# 🤖 Встроенный MCP-сервер SPARTA 3D Model Studio PRO (v3.8.0 — 25 инструментов)
+# 🤖 Встроенный MCP-сервер SPARTA 3D Model Studio PRO (v3.9.0 — 28 инструментов)
 
 **SPARTA 3D Model Studio PRO** содержит встроенный **zero-dependency MCP-сервер (Model Context Protocol, JSON-RPC 2.0 over `stdio`)**, позволяющий подключать Claude Desktop, Cursor, Windsurf, OpenAI Codex CLI, Antigravity и любые другие ИИ-агенты напрямую к движкам студии **без установки сторонних MCP SDK, без Qt-окна и без GPU/OpenGL**.
 
@@ -37,17 +37,17 @@
 
 ---
 
-## Полный список 25 MCP-инструментов (все 5 приоритетов)
+## Полный список 28 MCP-инструментов (все 5 приоритетов)
 
 | # | Инструмент | Приоритет | Что делает |
 |---|---|---|---|
 | 1 | `mdl_inspect` | 1. Анализ `.mdl` | Полный разбор GoldSrc `.mdl` v10: полигоны, вершины по сабмоделям, кости, текстуры и флаги, анимации/events, хитбоксы, attachments, классификация CS 1.6 / Half-Life 1 + опциональный `MDL Doctor` |
-| 2 | `mdl_validate` | 1. Анализ `.mdl` | Валидация по профилю (`auto`, `steam_cs16`, `hl1_valve`, `classic_goldsrc`, `extended_engine`) + опциональная проверка честности хитбоксов FairPlay |
-| 3 | `mdl_compare` | 1. Анализ `.mdl` | Глубокий Diff двух `.mdl` (оригинал vs модификация): размер, полигоны, кости, SHA-256 текстур, анимации, хитбоксы и Markdown-отчёт |
-| 4 | `hl1_cs16_detect_profile` | 1. Анализ `.mdl` | Автопоиск локальных каталогов Steam **Half-Life 1 (`valve/`)** и **CS 1.6 (`cstrike/`)**, подсчёт ассетов и классификация указанной `.mdl` |
-| 5 | `mdl_render` | 2. Headless 3D-рендер | Чистый CPU/NumPy 3D-рендер `.mdl` в PNG **+ base64 `image/png` прямо в ответ ИИ**: любой `fov_deg`, `camera_preset` (`iso/front/back/left/right/top/bottom/fpv`), `yaw_deg/pitch_deg`, `sequence`/`frame`, `lighting_preset` (`studio/de_dust2/dark_tunnel/nvg`), `fpv_mirror_x`, `wireframe`, `show_bones`, `show_hitboxes` |
-| 6 | `mdl_render_sheet` | 2. Headless 3D-рендер | Контакт-лист `2×2` с 4 ракурсов (`angles`), лента 4 кадров анимации (`anim_strip`) или сравнение **ДО vs ПОСЛЕ** (`compare`) в едином PNG + base64 |
-| 7 | `mdl_optimize_poly` | 3. Полигоны без потерь | Attribute-Aware Perceptually Lossless QEM + прямая бинарная запись `.mdl` (сохраняет UV, кости, все анимации, текстуры, хитбоксы; защита лица/глаз `5×` и рук `v_`, оценка качества `A+ / A`) |
+| 2 | `mdl_validate` | 1. Анализ `.mdl` | Валидация по профилю (`auto`, `steam_cs16`, `hl1_valve`, `classic_goldsrc`, `extended_engine`), произвольный `reference_mdl_path` и динамическая проверка хитбоксов (`dynamic_hitboxes` / `compare_hitboxes_dynamic` по фазам `0.0..1.0` с Max/RMS по каждой хитгруппе) |
+| 3 | `mdl_compare` | 1. Анализ `.mdl` | Глубокий Diff двух `.mdl` (оригинал vs модификация, `profile="auto"`): размер, полигоны, кости, SHA-256 текстур, анимации, хитбоксы и Markdown-отчёт |
+| 4 | `hl1_cs16_detect_profile` | 1. Анализ `.mdl` | Автопоиск локальных каталогов Steam **Half-Life 1 (`valve/`)** и **CS 1.6 (`cstrike/`)**, подсчёт ассетов и классификация указанной `.mdl` (включая `valve/models/player/*`) |
+| 5 | `mdl_render` | 2. Headless 3D-рендер | Чистый CPU/NumPy 3D-рендер `.mdl` в PNG **+ base64 `image/png` прямо в ответ ИИ**: `fov_deg` и `goldsrc_horizontal_fov` (`V_CalcRefdef` 4:3, `90 → 73.74°`), `camera_preset` (`iso/front/back/left/right/top/bottom/fpv`), `yaw_deg/pitch_deg`, `sequence`/`frame`/`animation_phase`, `lighting_preset`, `fpv_mirror_x`, `wireframe`, `show_bones`, `show_hitboxes` |
+| 6 | `mdl_render_sheet` | 2. Headless 3D-рендер | Контакт-лист `2×2` с 4 ракурсов (`angles`), лента 4 кадров анимации (`anim_strip`) или сравнение **ДО vs ПОСЛЕ** (`compare`) с синхронизацией фазы (`animation_phase`) и общей камерой (`shared_camera=true`) в едином PNG + base64 |
+| 7 | `mdl_optimize_poly` | 3. Полигоны без потерь | Attribute-Aware Perceptually Lossless QEM + симметричный **Hausdorff Distance** (`hausdorff_max_units`/`rms`/`pct_diag`) + прямая бинарная запись `.mdl` (сохраняет UV, кости, все анимации, текстуры, хитбоксы; защита лица/глаз `5×` и рук `v_`, оценка `A+ / A`) |
 | 8 | `mdl_textures_export` | 4. Текстуры / FX | Экспорт всех текстур `.mdl` в PNG + опциональные UV-развёртки |
 | 9 | `mdl_texture_remaster_or_replace` | 4. Текстуры / FX | HD-ремастер текстур (`upscale_2x`/`sharpen`/`material_grain`), бинарная замена текстуры из PNG с GoldSrc 8-bit квантизацией и установка флагов `Fullbright / Additive / Chrome / Masked` |
 | 10 | `mdl_overlay_glow_layer` | 4. Текстуры / FX | Анимированная «живая плазма» (`SkinFamilies`) или 3D-проекция PNG-декали/грима в отдельный светящийся оверлей-меш без изменения базовых текстур |
@@ -66,6 +66,9 @@
 | 23 | `mdl_geometry_hitbox_doctor` | 1. Анализ `.mdl` | Диагностика и бинарное лечение посадки на пол (`Z = -36.5 / 0.0`) и точная подгонка хитбоксов по реальным вершинам костей |
 | 24 | `weaponlist_generate` | 5. Карты / FastDL / сервер | Файл `sprites/weapon_<имя>.txt` и код AMXX 1.10 с `MSG_WeaponList` для любого из 29 стандартных видов оружия CS 1.6 |
 | 25 | `hud_message_generate` | 5. Карты / FastDL / сервер | Проверка координат и цвета HUD/DHUD относительно радара, чата, здоровья и прицела, лимита 128 байт DHUD, готовый код AMXX и строки `.cfg` |
+| 26 | `bsp_clipnodes_edit` | 5. Карты / BSP CSG | Прямое редактирование клипнод `.bsp` v30 (Hull 1–3): пробитие проходов/коридоров `A → B` (`carve_passage` / `carve_walkable_corridor`) и установка невидимых клип-стен (`add_solid_clip`) с компактификацией BSP-деревьев |
+| 27 | `bsp_mdl_collider_build` | 5. Карты / BSP CSG | Построение точных BSP Nodes и Clipnodes (Hull 0–3) по реальной геометрии `.mdl` (выпуклая оболочка, по бодипартам или AABB) — запекание в `worldspawn *0`, новая `func_wall` или пересборка сабмодели `*N` |
+| 28 | `bsp_models_merge` | 5. Карты / BSP CSG | Склейка BSP-моделей (`*A + *B → *A`, `*N → worldspawn *0` или импорт модели из внешней `.bsp`) с переносом граней, `LUMP_MARKSURFACES`, перепаковкой PVS и CSG-объединением Hull 0–3 |
 
 ---
 

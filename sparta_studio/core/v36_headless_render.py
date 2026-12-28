@@ -317,12 +317,15 @@ def render_mdl_headless_image(
     width: int = 640,
     height: int = 480,
     fov_deg: float | None = None,
+    goldsrc_horizontal_fov: float | None = None,
     camera_preset: str = "iso",
     yaw_deg: float | None = None,
     pitch_deg: float | None = None,
     distance_mult: float = 1.0,
     sequence: int | str | None = "auto",
     frame: int = 0,
+    animation_phase: float | None = None,
+    override_bounds: np.ndarray | None = None,
     body_selection: dict[int, int] | list[int] | None = None,
     skin_family: int = 0,
     lighting_preset: str = "studio",
@@ -343,17 +346,26 @@ def render_mdl_headless_image(
     seq_idx = _resolve_sequence_index(mdl, sequence)
     seq_name = mdl.sequences[seq_idx].label if mdl.sequences else "bind"
     seq_frames = mdl.sequences[seq_idx].numframes if mdl.sequences else 1
-    frame_idx = int(frame) % max(1, seq_frames)
+    if animation_phase is not None:
+        phase_c = max(0.0, min(1.0, float(animation_phase)))
+        frame_idx = int(round(phase_c * max(0, seq_frames - 1)))
+    else:
+        frame_idx = int(frame) % max(1, seq_frames)
 
     bone_mats = compute_goldsrc_bone_matrices_np(mdl, seq_idx, frame_idx)
-    batches, bounds = _collect_skinned_batches(mdl, bone_mats, body_selection=body_selection, skin_family=skin_family)
+    batches, own_bounds = _collect_skinned_batches(mdl, bone_mats, body_selection=body_selection, skin_family=skin_family)
+    bounds = override_bounds if override_bounds is not None else own_bounds
 
-    # Camera setup matching GoldSrcGLViewport exactly
+    # Camera setup matching GoldSrc V_CalcRefdef (default_fov 90 horizontal 4:3 -> 73.74 deg vertical)
     preset = (camera_preset or "iso").strip().lower()
     is_v = mdl.path.name.lower().startswith("v_")
     is_fpv = preset == "fpv"
-    if fov_deg is None:
-        eff_fov = 74.0 if is_fpv else 52.0
+    if goldsrc_horizontal_fov is not None:
+        hf = max(30.0, min(150.0, float(goldsrc_horizontal_fov)))
+        # Exact GoldSrc 4:3 horizontal-to-vertical FOV formula (V_CalcRefdef)
+        eff_fov = math.degrees(2.0 * math.atan(math.tan(math.radians(hf) * 0.5) * 0.75))
+    elif fov_deg is None:
+        eff_fov = 73.74 if is_fpv else 52.0
     else:
         eff_fov = max(15.0, min(130.0, float(fov_deg)))
 
@@ -708,14 +720,22 @@ def render_mdl_contact_sheet_png(
     cell_width: int = 440,
     cell_height: int = 360,
     fov_deg: float | None = None,
+    goldsrc_horizontal_fov: float | None = None,
     sequence: int | str | None = "auto",
     frame: int = 0,
+    animation_phase: float | None = None,
+    shared_camera: bool = True,
     lighting_preset: str = "studio",
     show_bones: bool = False,
     show_hitboxes: bool = False,
     wireframe: bool = False,
 ) -> dict[str, Any]:
-    """Render a 2x2 multi-angle sheet, 4-frame animation strip, or side-by-side Before/After comparison PNG."""
+    """Render a 2x2 multi-angle sheet, 4-frame animation strip, or side-by-side Before/After comparison PNG.
+
+    In `compare` mode, supports `animation_phase` (0.0..1.0) so sequences with different frame counts
+    (e.g. 37 vs 73 frames) are compared at the exact same animation phase, plus `shared_camera=True`
+    to lock both panels to a unified bounding camera!
+    """
     mdl = parse_mdl(mdl_path, decode_animations=False)
     is_v = mdl.path.name.lower().startswith("v_")
     mode_l = (mode or "angles").strip().lower()
@@ -723,19 +743,44 @@ def render_mdl_contact_sheet_png(
     if mode_l == "compare" and compare_mdl_path:
         mdl_b = parse_mdl(compare_mdl_path, decode_animations=False)
         preset = "fpv" if is_v else "iso"
+
+        # Resolve normalized phase frames for both models cleanly
+        seq_a = _resolve_sequence_index(mdl, sequence)
+        seq_b = _resolve_sequence_index(mdl_b, sequence)
+        nf_a = max(1, mdl.sequences[seq_a].numframes) if mdl.sequences else 1
+        nf_b = max(1, mdl_b.sequences[seq_b].numframes) if mdl_b.sequences else 1
+        if animation_phase is not None:
+            ph = max(0.0, min(1.0, float(animation_phase)))
+            f_a = int(round(ph * max(0, nf_a - 1)))
+            f_b = int(round(ph * max(0, nf_b - 1)))
+        else:
+            f_a = int(frame) % nf_a
+            f_b = int(frame) % nf_b
+
+        union_bounds = None
+        if shared_camera and preset != "fpv":
+            _, b_a = _collect_skinned_batches(mdl, compute_goldsrc_bone_matrices_np(mdl, seq_a, f_a))
+            _, b_b = _collect_skinned_batches(mdl_b, compute_goldsrc_bone_matrices_np(mdl_b, seq_b, f_b))
+            union_bounds = np.concatenate([np.minimum(b_a[:3], b_b[:3]), np.maximum(b_a[3:], b_b[3:])])
+
+        phase_tag = f" · phase {animation_phase:.2f}" if animation_phase is not None else ""
         img_a, meta_a = render_mdl_headless_image(
             mdl, width=cell_width, height=cell_height, fov_deg=fov_deg,
-            camera_preset=preset, sequence=sequence, frame=frame,
+            goldsrc_horizontal_fov=goldsrc_horizontal_fov,
+            camera_preset=preset, sequence=seq_a, frame=f_a,
+            override_bounds=union_bounds,
             lighting_preset=lighting_preset, show_bones=show_bones,
             show_hitboxes=show_hitboxes, wireframe=wireframe,
-            hud_label=f"ДО: {mdl.path.name} ({mdl.total_triangles()} полиг. · {mdl.file_size // 1024} КБ)",
+            hud_label=f"A: {mdl.path.name} ({mdl.total_triangles()} tris · f{f_a}/{nf_a}{phase_tag})",
         )
         img_b, meta_b = render_mdl_headless_image(
             mdl_b, width=cell_width, height=cell_height, fov_deg=fov_deg,
-            camera_preset=preset, sequence=sequence, frame=frame,
+            goldsrc_horizontal_fov=goldsrc_horizontal_fov,
+            camera_preset=preset, sequence=seq_b, frame=f_b,
+            override_bounds=union_bounds,
             lighting_preset=lighting_preset, show_bones=show_bones,
             show_hitboxes=show_hitboxes, wireframe=wireframe,
-            hud_label=f"ПОСЛЕ: {mdl_b.path.name} ({mdl_b.total_triangles()} полиг. · {mdl_b.file_size // 1024} КБ)",
+            hud_label=f"B: {mdl_b.path.name} ({mdl_b.total_triangles()} tris · f{f_b}/{nf_b}{phase_tag})",
         )
         sheet = Image.new("RGB", (cell_width * 2 + 4, cell_height), (246, 196, 83))
         sheet.paste(img_a, (0, 0))
@@ -748,6 +793,8 @@ def render_mdl_contact_sheet_png(
             "out_path": str(out),
             "width": sheet.width,
             "height": sheet.height,
+            "shared_camera": bool(shared_camera),
+            "animation_phase": animation_phase,
             "before": meta_a,
             "after": meta_b,
             "delta_tris": mdl_b.total_triangles() - mdl.total_triangles(),

@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 APP_NAME = "SPARTA 3D Model Studio PRO"
-APP_VERSION = "3.8.0"
+APP_VERSION = "3.9.0"
 APP_AUTHOR = "SPARTA"
 APP_PROJECT = "CS-SPARTA.COM"
 APP_ORG = "SPARTA"

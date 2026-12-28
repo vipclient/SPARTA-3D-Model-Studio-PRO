@@ -4,9 +4,21 @@ from __future__ import annotations
 
 import re
 
+from sparta_studio.i18n import apply_language_to_widget, translate_text
 from sparta_studio.qt_compat import QtCore, QtGui, QtWidgets
 from sparta_studio.theme import map_color, sync_title_bar, token
-from sparta_studio.ui.catalog import CATEGORIES, CATEGORY_ACCENT, CATEGORY_TITLE, COMMANDS, Command, commands_in, matches
+from sparta_studio.ui.catalog import (
+    CATEGORIES,
+    CATEGORY_ACCENT,
+    CATEGORY_TITLE,
+    COMMANDS,
+    Command,
+    category_title,
+    command_desc,
+    command_title,
+    commands_in,
+    matches,
+)
 from sparta_studio.ui.icons import get_icon, make_swatch_icon, tint_for_primary
 
 Qt = QtCore.Qt
@@ -293,6 +305,7 @@ class StudioDialog(QtWidgets.QDialog):
                 if isinstance(view, QtWidgets.QTableWidget):
                     view.verticalHeader().setDefaultSectionSize(max(28, view.verticalHeader().defaultSectionSize()))
             self._restore_size()
+        apply_language_to_widget(self)
         sync_title_bar(self)
         super().showEvent(event)
 
@@ -378,13 +391,15 @@ class ToolCard(QtWidgets.QAbstractButton):
         small = QtGui.QFont(self.font())
         small.setPointSizeF(max(7.5, self.font().pointSizeF() - 0.75))
         fs = QtGui.QFontMetrics(small)
-        lines = self._wrap(self.cmd.desc, fs, width, 2)
+        title_txt = command_title(self.cmd)
+        desc_txt = command_desc(self.cmd)
+        lines = self._wrap(desc_txt, fs, width, 2)
         total = fm.height() + 2 + len(lines) * fs.height()
         y = max(6, (self.height() - total) // 2)
 
         p.setFont(title_font)
         p.setPen(QtGui.QColor(token("text")))
-        p.drawText(x, y + fm.ascent(), fm.elidedText(self.cmd.title, Qt.TextElideMode.ElideRight, width))
+        p.drawText(x, y + fm.ascent(), fm.elidedText(title_txt, Qt.TextElideMode.ElideRight, width))
         p.setFont(small)
         p.setPen(QtGui.QColor(token("text3")))
         y += fm.height() + 2
@@ -714,12 +729,13 @@ class CommandPalette(QtWidgets.QDialog):
         if not q:
             found.sort(key=lambda c: self._recent.index(c.key) if c.key in self._recent else 999)
         else:
-            found.sort(key=lambda c: _title_distance(c.title, words))
+            found.sort(key=lambda c: _title_distance(command_title(c), words))
         for c in found:
-            self._add(c.key, c.title, c.icon, CATEGORY_TITLE[c.cat], CATEGORY_ACCENT[c.cat])
+            self._add(c.key, command_title(c), c.icon, category_title(c.cat), CATEGORY_ACCENT[c.cat])
         for key, title, icon, shortcut in self._extra:
-            if all(w in title.lower().replace("ё", "е") for w in words):
-                self._add(key, title, icon, shortcut)
+            t_loc = translate_text(title)
+            if all(w in f"{title} {t_loc}".lower().replace("ё", "е") for w in words):
+                self._add(key, t_loc, icon, shortcut)
         self.list.setCurrentRow(0)
 
     def _accept(self, item=None) -> None:
@@ -747,6 +763,7 @@ class CommandPalette(QtWidgets.QDialog):
         p.drawRect(self.rect().adjusted(0, 0, -1, -1))
 
     def open_over(self, window: QtWidgets.QWidget) -> None:
+        apply_language_to_widget(self)
         self.adjustSize()
         top = window.mapToGlobal(QtCore.QPoint((window.width() - self.width()) // 2, min(96, window.height() // 8)))
         self.move(top)

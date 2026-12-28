@@ -1,5 +1,31 @@
 # Changelog — SPARTA 3D Model Studio PRO
 
+## [3.9.0] — 2026-12-29 (BSP CSG Студия: клипноды, коллизии .mdl и склейка *N, живой RU | EN, 28 MCP-инструментов, HL1/HLDM/Hausdorff)
+
+### Добавлено
+- **BSP CSG Студия (`core/v39_bsp_csg.py`, `ui/v39_bsp_csg_dialog.py`, меню «Карты и звук → BSP CSG: клипноды, коллизии .mdl и склейка»):**
+  - **Редактор клипнод `.bsp` (Hull 1 / 2 / 3) без Hammer:** пробитие проходимых проходов (`carve_passage`), коридоров `A → B` (`carve_walkable_corridor`) и добавление невидимых клип-стен (`add_solid_clip`) с интерактивным 2D-срезом карты мышью.
+  - **Коллизии `.mdl` → BSP Nodes & Clipnodes (`build_mdl_bsp_collider` / `rebuild_submodel_bsp_hulls`):** строит точные коллизии по реальной геометрии `.mdl` (выпуклая оболочка, по бодипартам или AABB с 6 GoldSrc осевыми скосами и расширением Минковского под Hull 1/2/3) — запекание в `worldspawn *0`, создание новой `func_wall` или пересборка существующей сабмодели.
+  - **Склейка моделей BSP (`merge_bsp_models` / `merge_external_bsp_model`):** объединение `*A + *B → *A` и запекание `*N → worldspawn *0` с переносом граней (`face.planenum == node.planenum`), `LUMP_MARKSURFACES`, перепаковкой `LUMP_VISIBILITY` (RLE PVS) и CSG-объединением Hull 0–3.
+  - **Компактификация BSP-деревьев `compact_bsp_trees()`:** каноническая `hlbsp`-укладка `LUMP_NODES` и `LUMP_CLIPNODES` (подтверждено на живом сервере ReHLDS + 2 клиентах Xash3D FWGS OpenGL).
+- **Живое переключение языка `RU | EN` без перезапуска (`sparta_studio/i18n.py`):**
+  - Переключатель `RU | EN` в верхней панели и на начальном экране + горячая клавиша `Ctrl+Shift+L` и команда `@lang` в `Ctrl+K`. Мгновенно переводит меню, панель инструментов, стартовый экран, все 70+ карточек инструментов, палитру `Ctrl+K` (двуязычный поиск) и все диалоги.
+- **MCP-сервер расширен с 25 до 28 инструментов (`sparta_studio/mcp_server.py`):**
+  - Добавлены `bsp_clipnodes_edit`, `bsp_mdl_collider_build` и `bsp_models_merge`.
+- **Динамическая проверка хитбоксов, симметричный Hausdorff Distance и Half-Life 1 / HLDM:**
+  - `compare_hitboxes_dynamic()` в `core/v14_tools.py` и параметры `reference_mdl_path`, `dynamic_hitboxes`, `sequence`, `phase_samples` в `mdl_validate`: сравнение с произвольным эталонным `.mdl` по нормализованной фазе `0.0..1.0` с выводом `Max` и `RMS`-отклонения по каждой хитгруппе и худшей пары кадров.
+  - Симметричный **Hausdorff Distance** (`hausdorff_max_units`, `hausdorff_rms_units`, `hausdorff_pct_diag` через `cKDTree`) в `core/qem_attribute_engine.py` и `core/poly_optimizer.py`.
+  - В `mdl_render` / `mdl_render_sheet` добавлены `animation_phase` (`0.0..1.0`), `shared_camera=true` (единая камера по объединению габаритов в режиме `compare`) и `goldsrc_horizontal_fov` с пересчётом по формуле `V_CalcRefdef` 4:3 (`default_fov 90` → `73.74°` по умолчанию для FPV).
+  - Автоопределение **HLDM** в `inspect_bsp_advanced()` (`game_mode="hldm"`, корректный подсчёт `dm_spawns_count` и `total_slots` на `crossfire.bsp`).
+- **Чистая упаковка Windows и Linux (`packaging/setup_stub.py`, `packaging/linux/`):**
+  - Скрипты установщика Windows и Linux-пакета вынесены из inline-строк в отдельные поддерживаемые файлы; `build_linux_binary.sh` по умолчанию собирает `--onedir` (работает на Ubuntu 26.04+ / `/tmp noexec`) и определяет архитектуру (`amd64`/`arm64`).
+
+### Исправлено
+- Для профиля `hl1_valve` в `mdl_validate` больше не подставляется CS-эталон `sas.mdl` по умолчанию.
+- Модели из `valve/models/player/` (`barney.mdl`, `zombie.mdl`) теперь классифицируются как `player` (Half-Life 1), а `mdl_compare` использует `profile="auto"` по умолчанию.
+- Экранирование `&` → `&&` в английском переводе кнопок/меню Qt (устранены ложные подчёркивания мнемоник) и совместимость `QAction` в PySide2 + PySide6.
+- В `tests/test_v370_flagship_features.py` добавлен явный итоговый счётчик `PASS / FAIL / SKIP_FIXTURES`.
+
 ## [3.8.0] — 2026-12-27 (редактор анимаций, живая ткань, счётчик precache, отправка на сервер)
 
 ### Добавлено

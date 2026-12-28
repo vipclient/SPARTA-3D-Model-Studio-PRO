@@ -1327,3 +1327,30 @@ def encode_goldsrc_tricmds_strips(
 
     out.extend(struct.pack("<h", 0))
     return bytes(out)
+
+
+def compute_hausdorff_distance_metrics(
+    orig_points: np.ndarray,
+    opt_points: np.ndarray,
+) -> dict[str, float]:
+    """Compute symmetric vertex-cloud Hausdorff max and RMS geometric deviation between original and decimated meshes."""
+    a = np.asarray(orig_points, dtype=np.float64).reshape(-1, 3)
+    b = np.asarray(opt_points, dtype=np.float64).reshape(-1, 3)
+    if len(a) == 0 or len(b) == 0:
+        return {"hausdorff_max_units": 0.0, "hausdorff_rms_units": 0.0, "hausdorff_pct_diag": 0.0}
+    from scipy.spatial import cKDTree
+
+    ta = cKDTree(a)
+    tb = cKDTree(b)
+    d_ab, _ = tb.query(a, k=1)
+    d_ba, _ = ta.query(b, k=1)
+    both = np.concatenate([d_ab, d_ba])
+    h_max = float(np.max(both))
+    h_rms = float(np.sqrt(np.mean(both * both)))
+    diag = float(np.linalg.norm(a.max(axis=0) - a.min(axis=0)))
+    pct = (h_max / max(1e-6, diag)) * 100.0
+    return {
+        "hausdorff_max_units": round(h_max, 4),
+        "hausdorff_rms_units": round(h_rms, 4),
+        "hausdorff_pct_diag": round(pct, 4),
+    }

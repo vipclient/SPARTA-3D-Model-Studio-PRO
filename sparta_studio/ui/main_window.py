@@ -182,7 +182,7 @@ from sparta_studio.core.v31_overlay_mesh import (
     paint_overlay_stroke,
     remove_mdl_mesh_layer_binary,
 )
-from sparta_studio.i18n import get_language, set_language, tr
+from sparta_studio.i18n import apply_language_to_widget, get_language, set_language, tr
 from sparta_studio.theme import apply_theme, set_qss, sync_title_bar, token
 from sparta_studio.ui.catalog import BY_KEY, CATEGORIES, CATEGORY_ACCENT, commands_in
 from sparta_studio.ui.dialogs import (
@@ -372,6 +372,7 @@ class SpartaMainWindow(QMainWindow):
         self._apply_theme(self.theme_name)
         self._restore_workspace()
         self._apply_ui_mode(self.ui_mode, save=False)
+        self._apply_language(get_language(), save=False)
 
         # Autosave timer every 2 minutes (Section 23/24)
         self._autosave_timer = QTimer(self)
@@ -455,6 +456,7 @@ class SpartaMainWindow(QMainWindow):
         self._homePage.sampleRequested.connect(self._open_sample_model)
         self._homePage.fileChosen.connect(self._open_recent)
         self._homePage.commandChosen.connect(self._run_command)
+        self._homePage.languageChanged.connect(self._apply_language)
         self.centerStack.addWidget(self._homePage)
         self.centerStack.addWidget(self._build_workspace())
         self.setCentralWidget(self.centerStack)
@@ -729,7 +731,8 @@ class SpartaMainWindow(QMainWindow):
     def _open_palette_cmd(self) -> None:
         extra = [
             ("@open", "Открыть файл", "open", "Ctrl+O"), ("@save", "Сохранить модель", "save", "Ctrl+S"), ("@export", "Экспорт в другой формат", "export", "Ctrl+E"),
-            ("@primitive", "Создать 3D-примитив", "cube", "Ctrl+N"), ("@theme", "Сменить тему: тёмная или светлая", "sun", ""), ("@mode", "Простой или профессиональный режим", "sliders", ""),
+            ("@primitive", "Создать 3D-примитив", "cube", "Ctrl+N"), ("@theme", "Сменить тему: тёмная или светлая", "sun", ""),
+            ("@mode", "Простой или профессиональный режим", "sliders", ""), ("@lang", "Язык интерфейса: Русский / English", "globe", "Ctrl+Shift+L"),
         ]
         pal = CommandPalette(self._recent_commands, extra, self)
         pal.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
@@ -810,7 +813,7 @@ class SpartaMainWindow(QMainWindow):
         self.actSimpleUi.toggled.connect(lambda on: self._apply_ui_mode("simple" if on else "pro", save=True))
         mSet.addAction(self.actSimpleUi)
         act(mSet, "Сменить тему", self._toggle_theme, "", "sun")
-        act(mSet, "Язык меню: русский / English", self._toggle_lang, "", "globe")
+        act(mSet, "Язык интерфейса: Русский / English", self._toggle_lang, "Ctrl+Shift+L", "globe")
         self.actSoftGl = QAction("Совместимость 3D для старых видеокарт", self)
         self.actSoftGl.setCheckable(True)
         self.actSoftGl.setChecked(str(self.settings.value("force_software_gl", False)).strip().lower() in ("1", "true", "yes"))
@@ -905,6 +908,22 @@ class SpartaMainWindow(QMainWindow):
             b.clicked.connect(lambda _checked=False, m=mode: self._apply_ui_mode(m, save=True))
             self._mode_buttons[mode] = b
             head.row.addWidget(b)
+            if seg == "first":
+                head.row.addSpacing(-head.row.spacing() * 2 - 1)
+        head.row.addSpacing(4)
+        self._lang_buttons: dict[str, QToolButton] = {}
+        for code, label, seg in (("ru", "RU", "first"), ("en", "EN", "last")):
+            lb = QToolButton()
+            lb.setText(label)
+            lb.setProperty("_i18n_skip", True)
+            lb.setToolTip(tr("lang_tooltip"))
+            lb.setCheckable(True)
+            lb.setProperty("pill", "segment")
+            lb.setProperty("seg", seg)
+            lb.setCursor(Qt.CursorShape.PointingHandCursor)
+            lb.clicked.connect(lambda _checked=False, c=code: self._apply_language(c, save=True))
+            self._lang_buttons[code] = lb
+            head.row.addWidget(lb)
             if seg == "first":
                 head.row.addSpacing(-head.row.spacing() * 2 - 1)
         head.row.addSpacing(4)
@@ -2816,11 +2835,24 @@ class SpartaMainWindow(QMainWindow):
     def _toggle_theme(self) -> None:
         self._apply_theme("light" if self.theme_name == "dark" else "dark")
 
+    def _apply_language(self, lang: str, save: bool = True) -> None:
+        code = "en" if str(lang).lower().startswith("en") else "ru"
+        set_language(code)
+        if save:
+            self.settings.setValue("lang", code)
+        for c, btn in getattr(self, "_lang_buttons", {}).items():
+            btn.setChecked(c == code)
+            btn.setToolTip(tr("lang_tooltip"))
+        if hasattr(self, "_homePage"):
+            self._homePage.sync_language(code)
+        apply_language_to_widget(self)
+        if hasattr(self, "_header"):
+            self._header.refit()
+        if save:
+            self._say(tr("lang_switched"))
+
     def _toggle_lang(self) -> None:
-        nxt = "en" if get_language() == "ru" else "ru"
-        set_language(nxt)
-        self.settings.setValue("lang", nxt)
-        self._say("Язык меню изменится после перезапуска программы.")
+        self._apply_language("en" if get_language() == "ru" else "ru", save=True)
 
     def _toggle_software_gl_pref(self) -> None:
         on = bool(self.actSoftGl.isChecked())
@@ -4895,7 +4927,7 @@ class SpartaMainWindow(QMainWindow):
         """Single entry point for menus, cards, toolbar and the command palette."""
         window_actions = {
             "@open": self._dlg_open_file, "@save": self._dlg_save_mdl, "@export": self._dlg_export_format,
-            "@primitive": self._dlg_create_primitive, "@theme": self._toggle_theme, "@mode": self._toggle_ui_mode,
+            "@primitive": self._dlg_create_primitive, "@theme": self._toggle_theme, "@mode": self._toggle_ui_mode, "@lang": self._toggle_lang,
         }
         if key in window_actions:
             window_actions[key]()
@@ -4932,6 +4964,7 @@ class SpartaMainWindow(QMainWindow):
             "hud_icon_editor": self._open_hud_icon_editor_dlg, "weaponlist_editor": self._open_weaponlist_editor_dlg,
             "hud_message_designer": self._open_hud_message_designer_dlg,
             "bsp_studio": self._open_bsp_studio_dlg, "bsp_ad_cleaner": lambda: self._open_bsp_studio_dlg(initial_tab=5),
+            "bsp_csg_studio": self._open_bsp_csg_studio_dlg,
             "bsp_batch_ads": lambda: self._open_map_tools_pro_dlg(0), "bsp_entities": lambda: self._open_map_tools_pro_dlg(1),
             "bsp_overview": lambda: self._open_map_tools_pro_dlg(2), "bsp_spawns_csdm": lambda: self._open_map_tools_pro_dlg(3),
             "bsp_embed_wads": lambda: self._open_map_tools_pro_dlg(4), "maps_preflight": lambda: self._open_map_tools_pro_dlg(5),
@@ -5004,6 +5037,12 @@ class SpartaMainWindow(QMainWindow):
 
     def _open_bsp_studio_dlg(self, initial_bsp: str | None = None, initial_tab: int = 0) -> None:
         dlg = BspStudioDialog(initial_bsp=initial_bsp, initial_tab=initial_tab, parent=self)
+        dlg.exec()
+
+    def _open_bsp_csg_studio_dlg(self, initial_bsp: str = "", initial_tab: int = 0) -> None:
+        from sparta_studio.ui.v39_bsp_csg_dialog import BspCsgStudioDialog
+
+        dlg = BspCsgStudioDialog(parent=self, initial_bsp=initial_bsp, initial_tab=initial_tab)
         dlg.exec()
 
     def _open_sound_studio_dlg(self, initial_audio: str | None = None) -> None:

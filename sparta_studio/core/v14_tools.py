@@ -854,6 +854,123 @@ def analyze_player_hitbox_fairplay(
     }
 
 
+def compare_hitboxes_dynamic(
+    mdl_or_path: MdlModel | str | Path,
+    ref_mdl_path: str | Path,
+    *,
+    sequence: int | str | None = None,
+    num_phase_samples: int = 5,
+    max_sequences: int = 8,
+) -> dict[str, Any]:
+    """Compare world-space hitboxes of any model against an arbitrary `ref_mdl_path` dynamically across
+    normalized animation phases (0.0..1.0), handling different frame counts and FPS cleanly!
+
+    Returns per-hitgroup Max & RMS deviation (units), worst phase/frame pair, and overall score.
+    """
+    mdl = mdl_or_path if isinstance(mdl_or_path, MdlModel) else parse_mdl(mdl_or_path, decode_animations=True)
+    ref_p = Path(ref_mdl_path).resolve()
+    if not ref_p.is_file():
+        raise FileNotFoundError(f"Эталонная модель не найдена: {ref_p}")
+    ref = parse_mdl(ref_p, decode_animations=True)
+
+    # Build sequence pairs (tgt_seq_idx, ref_seq_idx, label)
+    ref_by_label = {s.label.strip().lower(): s.index for s in ref.sequences}
+    pairs: list[tuple[int, int, str]] = []
+    if sequence is not None:
+        if isinstance(sequence, int):
+            ts = max(0, min(len(mdl.sequences) - 1, sequence))
+            rs = max(0, min(len(ref.sequences) - 1, sequence))
+            pairs.append((ts, rs, mdl.sequences[ts].label if mdl.sequences else "seq0"))
+        else:
+            want = str(sequence).strip().lower()
+            ts = next((s.index for s in mdl.sequences if s.label.strip().lower() == want), _pick_standing_seq_index(mdl))
+            rs = ref_by_label.get(want, _pick_standing_seq_index(ref))
+            pairs.append((ts, rs, mdl.sequences[ts].label if mdl.sequences else want))
+    else:
+        for s in mdl.sequences:
+            k = s.label.strip().lower()
+            if k in ref_by_label:
+                pairs.append((s.index, ref_by_label[k], s.label))
+                if len(pairs) >= max(1, int(max_sequences)):
+                    break
+        if not pairs:
+            ts = _pick_standing_seq_index(mdl)
+            rs = _pick_standing_seq_index(ref)
+            pairs.append((ts, rs, mdl.sequences[ts].label if mdl.sequences else "standing"))
+
+    n_ph = max(2, min(21, int(num_phase_samples)))
+    phases = [i / float(n_ph - 1) for i in range(n_ph)]
+
+    def _grp_center(boxes: list[tuple[np.ndarray, np.ndarray]]) -> np.ndarray:
+        lo = np.min([x[0] for x in boxes], axis=0)
+        hi = np.max([x[1] for x in boxes], axis=0)
+        return 0.5 * (lo + hi)
+
+    grp_errors: dict[int, list[float]] = {}
+    grp_worst: dict[int, dict[str, Any]] = {}
+
+    for ts, rs, seq_label in pairs:
+        nf_t = max(1, mdl.sequences[ts].numframes) if mdl.sequences else 1
+        nf_r = max(1, ref.sequences[rs].numframes) if ref.sequences else 1
+        for ph in phases:
+            ft = int(round(ph * max(0, nf_t - 1)))
+            fr = int(round(ph * max(0, nf_r - 1)))
+            bm_t = _eval_bone_mats_frame(mdl, ts, ft)
+            bm_r = _eval_bone_mats_frame(ref, rs, fr)
+
+            t_by_g: dict[int, list[tuple[np.ndarray, np.ndarray]]] = {}
+            for hb in mdl.hitboxes:
+                wmin, wmax, _ = _hitbox_world_aabb(hb, bm_t)
+                t_by_g.setdefault(hb.group, []).append((wmin, wmax))
+            r_by_g: dict[int, list[tuple[np.ndarray, np.ndarray]]] = {}
+            for hb in ref.hitboxes:
+                wmin, wmax, _ = _hitbox_world_aabb(hb, bm_r)
+                r_by_g.setdefault(hb.group, []).append((wmin, wmax))
+
+            for grp in sorted(set(t_by_g.keys()) & set(r_by_g.keys())):
+                dist = float(np.linalg.norm(_grp_center(t_by_g[grp]) - _grp_center(r_by_g[grp])))
+                grp_errors.setdefault(grp, []).append(dist)
+                prev = grp_worst.get(grp)
+                if prev is None or dist > prev["max_deviation_units"]:
+                    grp_worst[grp] = {
+                        "max_deviation_units": round(dist, 3),
+                        "sequence": seq_label,
+                        "phase": round(ph, 3),
+                        "target_frame": ft,
+                        "target_total_frames": nf_t,
+                        "ref_frame": fr,
+                        "ref_total_frames": nf_r,
+                    }
+
+    per_group: list[dict[str, Any]] = []
+    all_errs: list[float] = []
+    for grp in sorted(grp_errors.keys()):
+        arr = np.asarray(grp_errors[grp], dtype=np.float64)
+        all_errs.extend(grp_errors[grp])
+        rms = float(np.sqrt(np.mean(arr * arr)))
+        mx = float(np.max(arr))
+        per_group.append({
+            "group": grp,
+            "name": HITGROUP_NAMES.get(grp, f"Group {grp}"),
+            "samples": int(len(arr)),
+            "max_deviation_units": round(mx, 3),
+            "rms_deviation_units": round(rms, 3),
+            "worst_sample": grp_worst[grp],
+        })
+
+    overall_max = round(max(all_errs), 3) if all_errs else 0.0
+    overall_rms = round(float(np.sqrt(np.mean(np.square(all_errs)))), 3) if all_errs else 0.0
+    return {
+        "model_name": mdl.path.name,
+        "ref_name": ref.path.name,
+        "sequences_checked": [p[2] for p in pairs],
+        "phase_samples_per_sequence": n_ph,
+        "overall_max_deviation_units": overall_max,
+        "overall_rms_deviation_units": overall_rms,
+        "per_hitgroup": per_group,
+    }
+
+
 def autofit_hitboxes_to_geometry(
     mdl_path: str | Path,
     out_mdl_path: str | Path,

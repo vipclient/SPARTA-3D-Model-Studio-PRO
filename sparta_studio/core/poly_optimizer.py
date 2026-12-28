@@ -758,7 +758,14 @@ def optimize_mdl_binary(
 
     after_size = out.stat().st_size
     parsed = parse_mdl(out, decode_animations=False)
-    val = validate_mdl(parsed)
+    val = validate_mdl(parsed, profile_key="auto")
+    from sparta_studio.core.qem_attribute_engine import compute_hausdorff_distance_metrics
+    orig_v_chunks = [ms.positions for bp in mdl.bodyparts for sm in bp.submodels for ms in sm.meshes if len(ms.positions)]
+    opt_v_chunks = [ms.positions for bp in parsed.bodyparts for sm in bp.submodels for ms in sm.meshes if len(ms.positions)]
+    haus = compute_hausdorff_distance_metrics(
+        np.vstack(orig_v_chunks) if orig_v_chunks else np.zeros((0, 3)),
+        np.vstack(opt_v_chunks) if opt_v_chunks else np.zeros((0, 3)),
+    )
     rms_dev = math.sqrt(rms_sq_sum / max(1, rms_cnt))
     if q_scores:
         w_tot = sum(w for _, w in q_scores)
@@ -790,6 +797,9 @@ def optimize_mdl_binary(
         "texture_memory_bytes": parsed.texture_memory_bytes(),
         "max_deviation": round(max_dev, 4),
         "rms_deviation": round(rms_dev, 4),
+        "hausdorff_max_units": haus["hausdorff_max_units"],
+        "hausdorff_rms_units": haus["hausdorff_rms_units"],
+        "hausdorff_pct_diag": haus["hausdorff_pct_diag"],
         "max_geom_rel_pct": round(max_geom_rel * 100.0, 3),
         "max_normal_deg": round(max_norm_deg, 2),
         "max_uv_px": round(max_uv_px, 2),

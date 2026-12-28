@@ -298,8 +298,54 @@ def inspect_bsp_advanced(bsp: BspMapData) -> dict[str, Any]:
             light_env_count += 1
 
     _lo, light_len = bsp.lumps[LUMP_LIGHTING]
+
+    # Detect Half-Life 1 Deathmatch (HLDM / valve/) vs Counter-Strike 1.6 (cstrike/)
+    # In HLDM maps (e.g. crossfire.bsp), info_player_deathmatch are universal DM spawns and
+    # the single info_player_start is just a fallback/SP start — NOT "1 CT + 17 T = 2 slots"!
+    all_classes = {_ent_get(ent, "classname").lower() for ent in entities}
+    path_parts = [p.lower() for p in bsp.path.resolve().parts]
+    has_hl1_ents = bool(all_classes & {
+        "weapon_gauss", "weapon_egon", "weapon_rpg", "weapon_crossbow", "weapon_357",
+        "weapon_hornetgun", "weapon_snark", "weapon_tripmine", "weapon_satchel",
+        "item_longjump", "item_battery", "func_recharge", "func_healthcharger",
+    })
+    has_cs_ents = bool(all_classes & {
+        "func_bomb_target", "func_buyzone", "hostage_entity", "func_hostage_rescue",
+        "func_vip_safetyzone", "info_vip_start", "armoury_entity",
+    })
+    is_valve_dir = any(p in ("valve", "valve_hd", "ag", "agmini", "gearbox") for p in path_parts)
+    is_hldm = (is_valve_dir and not has_cs_ents) or (has_hl1_ents and not has_cs_ents) or (
+        len(ct_spawns) <= 1 and len(t_spawns) >= 4 and not has_cs_ents
+    )
+
+    if is_hldm:
+        dm_total = len(t_spawns)
+        slots = dm_total if dm_total > 0 else len(ct_spawns)
+        return {
+            "map_name": bsp.path.stem,
+            "game_mode": "hldm",
+            "dm_spawns_count": dm_total,
+            "singleplayer_starts": len(ct_spawns),
+            "ct_count": len(ct_spawns),
+            "t_count": len(t_spawns),
+            "total_slots": slots,
+            "dm_spawns": t_spawns,
+            "ct_spawns": ct_spawns,
+            "t_spawns": t_spawns,
+            "skyname": skyname or "(по умолчанию desert)",
+            "skyname_raw": skyname,
+            "wad_raw": wad_raw,
+            "ambients": ambients,
+            "weather": weather,
+            "light_env_count": light_env_count,
+            "lightmap_bytes": light_len,
+            "total_entities": len(entities),
+            "needs_more_spawns": dm_total < 16,
+        }
+
     return {
         "map_name": bsp.path.stem,
+        "game_mode": "cs16",
         "ct_count": len(ct_spawns),
         "t_count": len(t_spawns),
         "total_slots": min(len(ct_spawns), len(t_spawns)) * 2,

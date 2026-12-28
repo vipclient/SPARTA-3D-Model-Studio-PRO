@@ -105,6 +105,8 @@ def classify_goldsrc_model(mdl_or_path: MdlModel | str | Path) -> dict[str, Any]
     recommended_profile = "hl1_valve" if game == "hl1_valve" else "steam_cs16"
 
     # Determine detailed role
+    path_parts_low = [p.lower() for p in mdl.path.resolve().parts]
+    in_player_dir = "player" in path_parts_low and "models" in path_parts_low
     if stem.startswith("v_"):
         role_key = "viewmodel"
         role_ru = "Оружие от 1-го лица (v_*)"
@@ -114,7 +116,10 @@ def classify_goldsrc_model(mdl_or_path: MdlModel | str | Path) -> dict[str, Any]
     elif stem.startswith("w_"):
         role_key = "worldmodel"
         role_ru = "Мировая модель / предмет (w_*)"
-    elif game == "hl1_valve" and (stem in HL1_KNOWN_NPCS_AND_PLAYERS or has_hl1_mouth or has_hl1_npc_seq) and stem not in ("player", "gordon", "gina", "helmet", "robo"):
+    elif in_player_dir or (stem in ("player", "gordon", "gina", "helmet", "robo") and has_bip01):
+        role_key = "player"
+        role_ru = "Модель игрока (Half-Life 1)" if game == "hl1_valve" else "Модель игрока (CS 1.6)"
+    elif game == "hl1_valve" and (stem in HL1_KNOWN_NPCS_AND_PLAYERS or has_hl1_mouth or has_hl1_npc_seq):
         role_key = "hl1_npc_monster"
         role_ru = "NPC / монстр Half-Life 1"
     elif len(mdl.hitboxes) >= 15 and has_bip01:

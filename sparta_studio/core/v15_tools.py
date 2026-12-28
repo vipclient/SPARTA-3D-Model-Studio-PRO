@@ -1035,7 +1035,7 @@ def _tex_flag_names(flags: int) -> list[str]:
     return out
 
 
-def compare_mdl_deep(mdl_a_path: str | Path, mdl_b_path: str | Path) -> dict[str, Any]:
+def compare_mdl_deep(mdl_a_path: str | Path, mdl_b_path: str | Path, profile_key: str = "auto") -> dict[str, Any]:
     """
     Perform a comprehensive structural, geometry, texture, skeleton, sequence, event, hitbox,
     attachment, and $bbox diff between two GoldSrc MDL v10 files (Original A vs Mod B).
@@ -1044,8 +1044,8 @@ def compare_mdl_deep(mdl_a_path: str | Path, mdl_b_path: str | Path) -> dict[str
     pb = Path(mdl_b_path).resolve()
     ma = parse_mdl(pa, decode_animations=True)
     mb = parse_mdl(pb, decode_animations=True)
-    va = validate_mdl(ma)
-    vb = validate_mdl(mb)
+    va = validate_mdl(ma, profile_key=profile_key)
+    vb = validate_mdl(mb, profile_key=profile_key)
 
     rows: list[dict[str, Any]] = []
     alerts: list[dict[str, str]] = []

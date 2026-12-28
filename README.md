@@ -6,11 +6,11 @@
 
 **Единая современная 3D-студия для Counter-Strike 1.6 и Half-Life 1 (GoldSrc) — модели, Lossless QEM, слои свечения и грима, MCP-сервер для ИИ-агентов, спрайты, 3D-карты `.bsp`, FastDL, звуки WAV, паки скинов и плагины AMXX 1.10 в одной программе.**
 
-[![Version](https://img.shields.io/badge/Версия-v3.8.0-E5AE3B?style=for-the-badge)](../../releases/latest)
+[![Version](https://img.shields.io/badge/Версия-v3.9.0-E5AE3B?style=for-the-badge)](../../releases/latest)
 [![Platform](https://img.shields.io/badge/Windows-7%20SP1%20%E2%80%93%2011%20x64-1F6FEB?style=for-the-badge&logo=windows)](../../releases/latest)
-[![Linux](https://img.shields.io/badge/Linux-amd64%20%2F%20arm64-2EA043?style=for-the-badge&logo=linux)](../../releases/latest)
+[![Linux](https://img.shields.io/badge/Linux-x86__64%20%7C%20arm64%20untested-2EA043?style=for-the-badge&logo=linux)](../../releases/latest)
 [![Engine](https://img.shields.io/badge/Engine-GoldSrc%20%2F%20CS%201.6%20%2F%20HL1-B52026?style=for-the-badge)](#-полный-список-всех-возможностей-программы)
-[![MCP](https://img.shields.io/badge/MCP%20Server-25%20Tools%20stdio-00B8D9?style=for-the-badge)](docs/MCP_SERVER_RU.md)
+[![MCP](https://img.shields.io/badge/MCP%20Server-28%20Tools%20stdio-00B8D9?style=for-the-badge)](docs/MCP_SERVER_RU.md)
 [![License](https://img.shields.io/badge/License-MIT-6E7681?style=for-the-badge)](LICENSE)
 
 <h3>
@@ -18,7 +18,7 @@
   &nbsp;&nbsp;·&nbsp;&nbsp;
   <a href="docs/USER_MANUAL_RU.md">📘 Подробный гайд</a>
   &nbsp;&nbsp;·&nbsp;&nbsp;
-  <a href="#-встроенный-mcp-сервер-для-ии-агентов-25-инструментов-в-v380">🤖 MCP для ИИ</a>
+  <a href="#-встроенный-mcp-сервер-для-ии-агентов-28-инструментов-в-v390">🤖 MCP для ИИ</a>
   &nbsp;&nbsp;·&nbsp;&nbsp;
   <a href="#-галерея-интерфейса">🖼 Скриншоты</a>
   &nbsp;&nbsp;·&nbsp;&nbsp;
@@ -53,14 +53,14 @@
 
 ## 📥 Скачать готовую программу (без установки Python)
 
-Перейдите на страницу **[Releases (v3.8.0)](../../releases/latest)** и выберите удобный вариант:
+Перейдите на страницу **[Releases (v3.9.0)](../../releases/latest)** и выберите удобный вариант:
 
 | Файл | Для кого | Описание |
 |---|---|---|
-| **`SPARTA_3D_Model_Studio_PRO_v3.8.0_Setup_Win7-11_x64.exe`** | Windows 7 SP1 – 11 x64 | Классический установщик с ярлыком на рабочем столе и в меню «Пуск» |
-| **`SPARTA_3D_Model_Studio_PRO_v3.8.0_Win7-11.zip`** | Windows 7 SP1 – 11 x64 | **1 автономный `.exe` файл** внутри ZIP (поддерживает и GUI, и `--mcp`!) |
-| **`SPARTA_3D_Model_Studio_PRO_v3.8.0_Portable_Win7-11_x64.zip`** | Windows 7 SP1 – 11 x64 | Портативная версия (мгновенный старт, хранит настройки рядом с собой) |
-| **`SPARTA_3D_Model_Studio_PRO_v3.8.0_Linux.tar.gz`** | Linux (x86_64 / ARM64) | Linux Edition с установщиком `install_linux.sh`, нативным `mdldec` и MCP-сервером |
+| **`SPARTA_3D_Model_Studio_PRO_v3.9.0_Setup_Win7-11_x64.exe`** | Windows 7 SP1 – 11 x64 | Классический установщик с ярлыком на рабочем столе и в меню «Пуск» |
+| **`SPARTA_3D_Model_Studio_PRO_v3.9.0_Win7-11.zip`** | Windows 7 SP1 – 11 x64 | **1 автономный `.exe` файл** внутри ZIP (поддерживает и GUI, и `--mcp`!) |
+| **`SPARTA_3D_Model_Studio_PRO_v3.9.0_Portable_Win7-11_x64.zip`** | Windows 7 SP1 – 11 x64 | Портативная версия (мгновенный старт, хранит настройки рядом с собой) |
+| **`SPARTA_3D_Model_Studio_PRO_v3.9.0_Linux.tar.gz`** | Linux (`x86_64`; `arm64` — не тестировалось на железе) | Linux Edition (исходники + `.venv_linux`, `install_linux.sh`, `--onedir` сборка и нативный `mdldec`) |
 
 > **Быстрый старт за 30 секунд:** запустите программу → перетащите любой файл `.mdl / .spr / .bsp / .mp3 / .wav / .wad / .glb` (из **CS 1.6 `cstrike/`** или **Half-Life 1 `valve/`**) в окно → выберите нужную задачу справа → сохраните через `Ctrl+S`.
 >
@@ -68,9 +68,9 @@
 
 ---
 
-## 🤖 Встроенный MCP-сервер для ИИ-агентов *(25 инструментов в v3.8.0)*
+## 🤖 Встроенный MCP-сервер для ИИ-агентов *(28 инструментов в v3.9.0)*
 
-Подключите **SPARTA 3D Model Studio PRO** к **Claude Desktop, Cursor, Windsurf, Codex CLI или Antigravity** — **25 инструментов** по протоколу **MCP JSON-RPC 2.0 (`stdio`)** без внешних SDK, без GUI и без GPU!
+Подключите **SPARTA 3D Model Studio PRO** к **Claude Desktop, Cursor, Windsurf, Codex CLI или Antigravity** — **28 инструментов** по протоколу **MCP JSON-RPC 2.0 (`stdio`)** без внешних SDK, без GUI и без GPU!
 
 ```json
 {
@@ -87,7 +87,7 @@
 - **Headless CPU 3D-рендер для ИИ:** `mdl_render` и `mdl_render_sheet` (точный FOV, FPV, любой кадр анимации, кости/хитбоксы, 2×2 ракурсы и сравнение ДО vs ПОСЛЕ — возвращает PNG + base64 прямо агенту!).
 - **Оптимизация полигонов без потерь:** `mdl_optimize_poly` (новый Attribute-Aware QEM + Direct Binary `.mdl`).
 - **Текстуры, свечение и аксессуары:** `mdl_textures_export`, `mdl_texture_remaster_or_replace`, `mdl_overlay_glow_layer`, `mdl_attach_accessory`.
-- **Карты `.bsp`, реклама, WAD, 2D-радар, спавны, FastDL и сервер:** `bsp_inspect_and_deps`, `bsp_edit_or_reskin`, `bsp_clean_and_rebrand_ads`, `bsp_batch_clean_ads`, `bsp_overview_radar`, `bsp_entities_and_spawns`, `bsp_embed_wads`, `maps_preflight_audit`, `server_fps_profiler`, `fastdl_audit_and_mirror`, `server_audit_cstrike`.
+- **Карты `.bsp`, CSG-клипноды/коллизии/склейка, реклама, WAD, 2D-радар, спавны, FastDL и сервер:** `bsp_inspect_and_deps`, `bsp_edit_or_reskin`, `bsp_clipnodes_edit`, `bsp_mdl_collider_build`, `bsp_models_merge`, `bsp_clean_and_rebrand_ads`, `bsp_batch_clean_ads`, `bsp_overview_radar`, `bsp_entities_and_spawns`, `bsp_embed_wads`, `maps_preflight_audit`, `server_fps_profiler`, `fastdl_audit_and_mirror`, `server_audit_cstrike`.
 - **HUD и оружие для плагинов AMXX:** `weaponlist_generate`, `hud_message_generate`.
 
 👉 Подробная документация и запуск из Python (`python -m sparta_studio.mcp_server`): **[docs/MCP_SERVER_RU.md](docs/MCP_SERVER_RU.md)**
@@ -99,7 +99,17 @@
 <table>
   <tr>
     <td width="50%" align="center">
-      <b>🧹 1-клик очистка чужой рекламы с .bsp и вставка своего бренда + Авто-зеркало (NEW v3.7.0)</b><br /><br />
+      <b>🧱 BSP CSG Студия: клипноды, коллизии .mdl и склейка моделей *N (NEW v3.9.0)</b><br /><br />
+      <img src="docs/screenshots_v390/01_bsp_csg_studio.png" alt="BSP CSG Студия — клипноды, коллизии MDL и склейка BSP" />
+    </td>
+    <td width="50%" align="center">
+      <b>🌐 Живое переключение интерфейса RU | EN без перезапуска (NEW v3.9.0)</b><br /><br />
+      <img src="docs/screenshots_v390/02_english_ui.png" alt="Живое переключение интерфейса RU | EN" />
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <b>🧹 1-клик очистка чужой рекламы с .bsp и вставка своего бренда + Авто-зеркало (v3.7.0)</b><br /><br />
       <img src="docs/screenshots_v371/08_map_ads.png" alt="Очистка рекламы и ребрендинг карты BSP" />
     </td>
     <td width="50%" align="center">
@@ -169,7 +179,7 @@
   </tr>
   <tr>
     <td width="50%" align="center">
-      <b>🤖 Встроенный MCP-сервер (25 инструментов + живой stdio тест) (v3.6–v3.7)</b><br /><br />
+      <b>🤖 Встроенный MCP-сервер (28 инструментов + живой stdio тест) (v3.6–v3.9)</b><br /><br />
       <img src="docs/screenshots_v360/v36_01_mcp_server_dialog.png" alt="Встроенный MCP-сервер SPARTA Studio" />
     </td>
     <td width="50%" align="center">
@@ -350,6 +360,15 @@
 
 ## 🚀 Полный список всех возможностей программы
 
+### Новое в v3.9.0: BSP CSG Студия, живой RU | EN, 28 MCP-инструментов, HL1/HLDM и Hausdorff
+- **🧱 BSP CSG Студия без Hammer (`Карты и звук → BSP CSG: клипноды, коллизии .mdl и склейка`):**
+  - **Редактор клипнод `.bsp` (Hull 1–3):** пробитие проходимых проходов/коридоров `A → B` и установка клип-стен с интерактивным 2D-срезом карты мышью.
+  - **Коллизии `.mdl` → BSP Nodes & Clipnodes:** генерация точных GoldSrc Hull 0–3 по геометрии `.mdl` (выпуклая оболочка, по бодипартам или AABB) с запеканием в `worldspawn *0`, новой `func_wall` или пересборкой `*N`.
+  - **Склейка моделей BSP (`*A + *B → *A` и `*N → worldspawn *0`):** перенос граней, `LUMP_MARKSURFACES`, перепаковка RLE PVS, CSG-объединение Hull 0–3 и каноническая компактификация BSP-деревьев `compact_bsp_trees()` (проверено в живом 3D на ReHLDS + Xash3D FWGS).
+- **🌐 Живой переключатель языка `RU | EN` без перезапуска:** кнопка `RU | EN` на верхней панели и стартовом экране + `Ctrl+Shift+L` мгновенно переводят меню, стартовый экран, все 70+ карточек инструментов, поиск `Ctrl+K` и диалоги.
+- **🤖 28 MCP-инструментов и улучшения для HL1/HLDM и анализа моделей:** добавлены `bsp_clipnodes_edit`, `bsp_mdl_collider_build`, `bsp_models_merge`; динамическая проверка хитбоксов (`compare_hitboxes_dynamic` по фазам `0.0..1.0` с Max/RMS и произвольным эталоном); симметричный **Hausdorff Distance** в QEM; `animation_phase`, `shared_camera` и точный GoldSrc `V_CalcRefdef` 4:3 FOV (`90 → 73.74°`); автоопределение карт **HLDM** (`crossfire.bsp`) и игроков `valve/models/player/*`.
+- **📦 Улучшенная упаковка Windows и Linux:** вынесенные скрипты `packaging/setup_stub.py` и `packaging/linux/`, сборка `--onedir` по умолчанию на Linux (совместимо с `/tmp noexec` на Ubuntu 26.04+).
+
 ### Новое в v3.8.0: анимации, живая ткань, precache и сервер
 - **Редактор анимаций по кадрам:** поворот костей мышью в 3D, ключевые кадры, плавные переходы, свои draw, reload и inspect. Запись прямо в `.mdl`, без Blender и пересборки.
 - **Проверка модели на всех анимациях:** показывает кадры, где рвутся плечи, локти, ноги и плащ. 111 анимаций игрока примерно за 4 секунды.
@@ -491,7 +510,7 @@ python packaging/build_release.py
 SPARTA_3D_Model_Studio_PRO/
 ├── sparta_studio/
 │   ├── main.py                  # Точка входа, --mcp headless режим, авто-выбор Qt/OpenGL
-│   ├── mcp_server.py            # Zero-dependency MCP JSON-RPC 2.0 stdio сервер (25 инструментов)
+│   ├── mcp_server.py            # Zero-dependency MCP JSON-RPC 2.0 stdio сервер (28 инструментов)
 │   ├── app_info.py              # Версия, профили CS 1.6 / Half-Life 1, пути, atomic I/O
 │   ├── theme.py                 # Дизайн-система SPARTA Obsidian + Warm Gold (Dark & Light)
 │   ├── qt_compat.py             # Единый слой совместимости PySide6 (Qt 6) и PySide2 (Qt 5)
@@ -512,6 +531,7 @@ SPARTA_3D_Model_Studio_PRO/
 │   │   ├── v38_pose_check.py, v38_sway.py # Разрывы сетки на анимациях, движение ткани (v3.8.0)
 │   │   ├── v38_precache*.py, v38_amxx_reader.py # Счётчик precache по картам и плагинам (v3.8.0)
 │   │   ├── v38_build_diff.py, v38_deploy.py # Сравнение сборок, отправка по SFTP с откатом (v3.8.0)
+│   │   ├── v39_bsp_csg.py             # BSP CSG: клипноды, коллизии .mdl и склейка *N (v3.9.0)
 │   │   ├── v35_bone_rig_paint.py      # 3D-кисть привязки костей + L↔R симметрия + T/A-pose
 │   │   ├── v35_bsp_seasonal_reskin.py # Сезонный рескин карт .bsp и .wad (Зима/Ночь/Хэллоуин)
 │   │   ├── v35_fastdl_manager.py      # Инкрементальное .bz2 зеркало + аудит Linux + HTTP-тест
@@ -531,13 +551,14 @@ SPARTA_3D_Model_Studio_PRO/
 │       ├── v30_dialogs.py             # Подгонка PNG, Kitbash, 3D-BSP + Сезоны, Звуки, Skybox
 │       ├── v34_dialogs.py             # 3D-Проекция PNG, Живая плазма, Оружие под ключ, CSO
 │       ├── v35_dialogs.py             # Кисть костей, FastDL, Симулятор боя, Шапки, HD, Донор, Пресеты
-│       ├── v36_dialogs.py             # Диалог MCP-сервера (25 инструментов) и профиля Half-Life 1
+│       ├── v36_dialogs.py             # Диалог MCP-сервера (28 инструментов) и профиля Half-Life 1
 │       ├── v37_hud_weaponlist_dialogs.py # Редакторы WeaponList и сообщений HUD/DHUD
 │       ├── v38_anim_dialogs.py        # Анимации, проверка поз, движение ткани
 │       ├── v38_server_dialogs.py      # Precache, сравнение сборок, отправка на сервер
+│       ├── v39_bsp_csg_dialog.py      # BSP CSG Студия с 2D-срезом клипнод (v3.9.0)
 │       └── v37_dialogs.py             # Карты PRO (6 вкладок), Профайлер, Скины, HUD, MOTD, Доктор MDL
-├── tests/                       # Полные E2E-тесты (v3.7/v3.6/v3.5/v3.4/MCP/QEM/HL1) и OpenGL QA
-├── packaging/                   # Скрипт универсальной сборки Win 7–11 + Linux и Inno Setup
+├── tests/                       # Полные E2E-тесты (v3.9/v3.8/v3.7/v3.6/v3.5/v3.4/MCP/QEM/HL1)
+├── packaging/                   # Сборка Win 7–11 + setup_stub.py + linux/ + Inno Setup
 └── docs/                        # Руководство (RU), MCP_SERVER_RU.md, Changelog, скриншоты, лицензии
 ```
 
@@ -545,8 +566,8 @@ SPARTA_3D_Model_Studio_PRO/
 
 ## 📖 Документация
 
-- 🤖 [Встроенный MCP-сервер для ИИ-агентов (25 инструментов)](docs/MCP_SERVER_RU.md)
-- 📘 **[Подробный гайд по всем функциям v3.8.0 (RU)](docs/USER_MANUAL_RU.md)**
+- 🤖 [Встроенный MCP-сервер для ИИ-агентов (28 инструментов)](docs/MCP_SERVER_RU.md)
+- 📘 **[Подробный гайд по всем функциям v3.9.0 (RU)](docs/USER_MANUAL_RU.md)**
 - 📋 [Полная история обновлений (CHANGELOG)](docs/CHANGELOG.md)
 - 🔧 [Руководство по сборке](docs/BUILD_GUIDE.md)
 - ⚖️ [Лицензии сторонних библиотек](docs/LICENSES.md)

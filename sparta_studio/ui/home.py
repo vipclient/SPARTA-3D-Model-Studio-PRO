@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from sparta_studio.i18n import get_language
 from sparta_studio.qt_compat import QtCore, QtWidgets
 from sparta_studio.ui.catalog import CATEGORIES
 from sparta_studio.ui.icons import get_icon, make_brand_badge_pixmap, tint_for_primary
@@ -20,6 +21,7 @@ class HomePage(QtWidgets.QScrollArea):
     sampleRequested = Signal(str)
     fileChosen = Signal(str)
     commandChosen = Signal(str)
+    languageChanged = Signal(str)
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -68,7 +70,34 @@ class HomePage(QtWidgets.QScrollArea):
         col.addWidget(title)
         col.addWidget(sub)
         row.addLayout(col, 1)
+
+        # Convenient 1-click RU | EN language switcher right on the start screen
+        self._lang_buttons: dict[str, QtWidgets.QToolButton] = {}
+        lang_row = QtWidgets.QHBoxLayout()
+        lang_row.setContentsMargins(0, 0, 0, 0)
+        lang_row.setSpacing(0)
+        for code, label, seg in (("ru", "RU", "first"), ("en", "EN", "last")):
+            b = QtWidgets.QToolButton()
+            b.setText(label)
+            b.setProperty("_i18n_skip", True)
+            b.setCheckable(True)
+            b.setProperty("pill", "segment")
+            b.setProperty("seg", seg)
+            b.setMinimumHeight(30)
+            b.setMinimumWidth(42)
+            b.setToolTip("Сменить язык интерфейса: Русский / English (Ctrl+Shift+L)")
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.clicked.connect(lambda _=False, c=code: self.languageChanged.emit(c))
+            self._lang_buttons[code] = b
+            lang_row.addWidget(b)
+        self.sync_language(get_language())
+        row.addLayout(lang_row)
         return row
+
+    def sync_language(self, lang: str) -> None:
+        active = "en" if str(lang).lower().startswith("en") else "ru"
+        for code, btn in self._lang_buttons.items():
+            btn.setChecked(code == active)
 
     def _build_drop_card(self) -> QtWidgets.QWidget:
         self.drop = QtWidgets.QFrame()

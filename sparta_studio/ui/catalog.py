@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from typing import NamedTuple
 
+from sparta_studio.i18n import COMMANDS_EN, tr_category, tr_cmd
+
 # id, title, accent token
 CATEGORIES: tuple[tuple[str, str, str], ...] = (
     ("model", "Модель", "gold"),
@@ -87,6 +89,7 @@ COMMANDS: tuple[Command, ...] = (
     Command("bsp_studio", "map", 0, "Студия карт", "Реклама, щиты, зима и ночь, спавны 32+", "maps", "bsp баннер сезон"),
     Command("bsp_ad_cleaner", "map", 0, "Убрать чужую рекламу", "Найти чужие баннеры на карте и поставить свои", "eraser", "bsp баннер"),
     Command("bsp_batch_ads", "map", 0, "Ребрендинг папки карт", "Единый бренд на всех картах и пакет FastDL", "copy", "maps пакетная"),
+    Command("bsp_csg_studio", "map", 1, "Клипноды, CSG и слияние BSP", "Пробить проход, добавить клип-барьер, ноды для .mdl и слияние моделей в worldspawn", "layers", "clipnode csg проход барьер клипноды ноды worldspawn слияние bsp"),
     Command("bsp_entities", "map", 1, "Редактор Entities", "Двери, зоны покупки и звуки карты без Hammer", "sliders", "ripent ambient_generic"),
     Command("bsp_spawns_csdm", "map", 1, "Спавны и CSDM", "Проверка каждой точки и обмен с DeathMatch", "pin", "spawns cfg"),
     Command("bsp_overview", "map", 1, "2D-радар карты", "Изображение overviews и настройки к нему", "target", "overview bmp"),
@@ -123,7 +126,23 @@ def commands_in(cat: str) -> list[Command]:
     return [c for c in COMMANDS if c.cat == cat]
 
 
+def command_title(cmd: Command) -> str:
+    return tr_cmd(cmd.key, cmd.title, cmd.desc)[0]
+
+
+def command_desc(cmd: Command) -> str:
+    return tr_cmd(cmd.key, cmd.title, cmd.desc)[1]
+
+
+def category_title(cid: str) -> str:
+    return tr_category(cid, CATEGORY_TITLE.get(cid, cid))
+
+
 def matches(cmd: Command, query: str) -> bool:
-    """All words of the query occur in the command, in any order."""
-    hay = f"{cmd.title} {cmd.desc} {cmd.keywords} {CATEGORY_TITLE[cmd.cat]}".lower().replace("ё", "е")
+    """All words of the query occur in the command (both RU and EN titles/descriptions/keywords)."""
+    en_t, en_d, en_k = COMMANDS_EN.get(cmd.key, ("", "", ""))
+    hay = (
+        f"{cmd.title} {cmd.desc} {cmd.keywords} {CATEGORY_TITLE[cmd.cat]} "
+        f"{en_t} {en_d} {en_k} {tr_category(cmd.cat, CATEGORY_TITLE[cmd.cat])}"
+    ).lower().replace("ё", "е")
     return all(word in hay for word in query.lower().replace("ё", "е").split())
