@@ -237,6 +237,12 @@ def main() -> int:
         from sparta_studio.mcp_server import get_mcp_client_config
         print(_json.dumps(get_mcp_client_config("auto"), ensure_ascii=False, indent=2))
         return 0
+    if "--check-update" in sys.argv:
+        import json as _json
+        from sparta_studio.core.v35_updates_presets import check_github_latest_release
+        res = check_github_latest_release(current_version=APP_VERSION, timeout_sec=10.0)
+        print(_json.dumps(res, ensure_ascii=False, indent=2))
+        return 0 if res.get("ok") else 1
     # High-DPI & cross-GPU OpenGL setup BEFORE QApplication is created
     os.environ.setdefault("QT_ENABLE_HIGHDPI_SCALING", "1")
     force_hw_gl = ("--hardware-gl" in sys.argv) or (os.environ.get("SPARTA_HARDWARE_GL", "").strip() == "1")

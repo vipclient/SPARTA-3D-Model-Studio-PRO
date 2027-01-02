@@ -311,6 +311,73 @@ def _project_points(pts: np.ndarray, vp: np.ndarray, width: int, height: int) ->
     return np.stack([sx, sy, ndc_z], axis=1), inv_w, valid
 
 
+def _resolve_body_selection(
+    mdl: MdlModel,
+    *,
+    body_value: int | None = None,
+    body_selection: dict[Any, int] | list[int] | tuple[int, ...] | None = None,
+    sync_linked_bodyparts: bool = True,
+) -> tuple[list[int], int]:
+    """Resolve GoldSrc pev->body (`body_value`) or per-bodypart `body_selection` into `(selected_body, eff_body_value)`."""
+    if body_value is not None:
+        eff_bv = max(0, int(body_value))
+        return mdl.decode_body_value(eff_bv), eff_bv
+
+    if body_selection is None:
+        return mdl.decode_body_value(0), 0
+
+    if isinstance(body_selection, (list, tuple)):
+        if not sync_linked_bodyparts:
+            sel = [
+                max(0, min(int(body_selection[i]) if i < len(body_selection) else 0, max(0, len(bp.submodels) - 1)))
+                for i, bp in enumerate(mdl.bodyparts)
+            ]
+            return sel, mdl.encode_body_selection(sel)
+        bv = 0
+        for i, sm_val in enumerate(body_selection):
+            if i < len(mdl.bodyparts):
+                bv, _ = mdl.set_bodygroup_value(bv, i, int(sm_val), sync_linked=False)
+        return mdl.decode_body_value(bv), bv
+
+    if isinstance(body_selection, dict):
+        name_to_idx = {bp.name.lower(): bp.index for bp in mdl.bodyparts}
+        explicit: list[tuple[int, int]] = []
+        for k, v in body_selection.items():
+            bp_idx = None
+            if isinstance(k, int):
+                bp_idx = k
+            elif isinstance(k, str):
+                ks = k.strip()
+                if ks.isdigit():
+                    bp_idx = int(ks)
+                else:
+                    bp_idx = name_to_idx.get(ks.lower())
+            if bp_idx is not None and 0 <= bp_idx < len(mdl.bodyparts):
+                explicit.append((bp_idx, int(v)))
+
+        if not explicit:
+            return mdl.decode_body_value(0), 0
+
+        if not sync_linked_bodyparts:
+            sel = mdl.decode_body_value(0)
+            for bp_idx, sm_val in explicit:
+                n = len(mdl.bodyparts[bp_idx].submodels)
+                sel[bp_idx] = max(0, min(sm_val, max(0, n - 1)))
+            return sel, mdl.encode_body_selection(sel)
+
+        bv = 0
+        # Apply explicit entries; if a user only named one linked part (e.g. {"Trim0": 1}), sync its linked group!
+        explicit_set = {bp_idx for bp_idx, _ in explicit}
+        for bp_idx, sm_val in explicit:
+            sibs, _ = mdl.linked_siblings(bp_idx)
+            # Only auto-propagate to siblings that were NOT explicitly specified separately
+            do_sync = len(sibs) > 1 and not any((s != bp_idx and s in explicit_set) for s in sibs)
+            bv, _ = mdl.set_bodygroup_value(bv, bp_idx, sm_val, sync_linked=do_sync)
+        return mdl.decode_body_value(bv), bv
+
+    return mdl.decode_body_value(0), 0
+
+
 def render_mdl_headless_image(
     mdl_or_path: MdlModel | str | Path,
     *,
@@ -326,7 +393,9 @@ def render_mdl_headless_image(
     frame: int = 0,
     animation_phase: float | None = None,
     override_bounds: np.ndarray | None = None,
-    body_selection: dict[int, int] | list[int] | None = None,
+    body_value: int | None = None,
+    body_selection: dict[Any, int] | list[int] | None = None,
+    sync_linked_bodyparts: bool = True,
     skin_family: int = 0,
     lighting_preset: str = "studio",
     bg_hex: str | None = None,
@@ -352,8 +421,31 @@ def render_mdl_headless_image(
     else:
         frame_idx = int(frame) % max(1, seq_frames)
 
+    sel_body, eff_body_value = _resolve_body_selection(
+        mdl,
+        body_value=body_value,
+        body_selection=body_selection,
+        sync_linked_bodyparts=sync_linked_bodyparts,
+    )
+    active_bodyparts: list[dict[str, Any]] = []
+    active_tris = 0
+    for bp_i, bp in enumerate(mdl.bodyparts):
+        if not bp.submodels:
+            continue
+        sm_i = max(0, min(sel_body[bp_i], len(bp.submodels) - 1)) if bp_i < len(sel_body) else 0
+        sm = bp.submodels[sm_i]
+        active_tris += sm.numtris
+        active_bodyparts.append({
+            "index": bp.index,
+            "name": bp.name,
+            "base": mdl.effective_bodypart_base(bp_i),
+            "submodel_index": sm_i,
+            "submodel_name": sm.name,
+            "triangles": sm.numtris,
+        })
+
     bone_mats = compute_goldsrc_bone_matrices_np(mdl, seq_idx, frame_idx)
-    batches, own_bounds = _collect_skinned_batches(mdl, bone_mats, body_selection=body_selection, skin_family=skin_family)
+    batches, own_bounds = _collect_skinned_batches(mdl, bone_mats, body_selection=sel_body, skin_family=skin_family)
     bounds = override_bounds if override_bounds is not None else own_bounds
 
     # Camera setup matching GoldSrc V_CalcRefdef (default_fov 90 horizontal 4:3 -> 73.74 deg vertical)
@@ -662,15 +754,17 @@ def render_mdl_headless_image(
                         width=2,
                     )
 
+    max_bv = mdl.max_body_value()
     if hud_label:
         font = _load_hud_font(12)
         if isinstance(hud_label, str):
             text = hud_label
         else:
+            body_tag = f"  |  body={eff_body_value}/{max_bv}" if max_bv > 0 else ""
             text = (
-                f"{mdl.path.name}  |  {preset.upper()} FOV {eff_fov:.0f}°  |  "
+                f"{mdl.path.name}  |  {preset.upper()} FOV {eff_fov:.0f}°{body_tag}  |  "
                 f"seq #{seq_idx}:{seq_name} f{frame_idx}/{max(1, seq_frames)}  |  "
-                f"{mdl.total_triangles()} полиг. · {len(mdl.bones)} костей"
+                f"{active_tris} полиг. · {len(mdl.bones)} костей"
             )
         bar_h = 24
         draw.rectangle([0, height - bar_h, width, height], fill=(10, 12, 18, 200))
@@ -688,7 +782,11 @@ def render_mdl_headless_image(
         "sequence_name": seq_name,
         "frame_index": frame_idx,
         "total_frames": seq_frames,
+        "body_value": eff_body_value,
+        "max_body_value": max_bv,
+        "active_bodyparts": active_bodyparts,
         "skin_family": skin_family,
+        "triangles_active": active_tris,
         "triangles_total": mdl.total_triangles(),
         "triangles_rendered": tris_rendered,
         "elapsed_ms": elapsed_ms,
@@ -725,24 +823,32 @@ def render_mdl_contact_sheet_png(
     frame: int = 0,
     animation_phase: float | None = None,
     shared_camera: bool = True,
+    body_value: int | None = None,
+    compare_body_value: int | None = None,
+    body_values: list[int] | None = None,
+    body_selection: dict[Any, int] | list[int] | None = None,
+    sync_linked_bodyparts: bool = True,
+    skin_family: int = 0,
     lighting_preset: str = "studio",
     show_bones: bool = False,
     show_hitboxes: bool = False,
     wireframe: bool = False,
 ) -> dict[str, Any]:
-    """Render a 2x2 multi-angle sheet, 4-frame animation strip, or side-by-side Before/After comparison PNG.
+    """Render a 2x2 multi-angle sheet ('angles'), 4-frame animation strip ('anim_strip'),
+    multi-variant Body Value grid ('body_variants'), or side-by-side comparison ('compare') PNG.
 
-    In `compare` mode, supports `animation_phase` (0.0..1.0) so sequences with different frame counts
-    (e.g. 37 vs 73 frames) are compared at the exact same animation phase, plus `shared_camera=True`
-    to lock both panels to a unified bounding camera!
+    Supports GoldSrc `body_value` (`pev_body`, matching HLAM) in all modes, plus `animation_phase` (0.0..1.0)
+    and `shared_camera=True` for exact cross-model or cross-variant visual verification.
     """
     mdl = parse_mdl(mdl_path, decode_animations=False)
     is_v = mdl.path.name.lower().startswith("v_")
     mode_l = (mode or "angles").strip().lower()
 
-    if mode_l == "compare" and compare_mdl_path:
-        mdl_b = parse_mdl(compare_mdl_path, decode_animations=False)
+    if mode_l == "compare" and (compare_mdl_path or compare_body_value is not None):
+        mdl_b = parse_mdl(compare_mdl_path, decode_animations=False) if compare_mdl_path else mdl
         preset = "fpv" if is_v else "iso"
+        bv_a = body_value
+        bv_b = compare_body_value if compare_body_value is not None else body_value
 
         # Resolve normalized phase frames for both models cleanly
         seq_a = _resolve_sequence_index(mdl, sequence)
@@ -757,30 +863,37 @@ def render_mdl_contact_sheet_png(
             f_a = int(frame) % nf_a
             f_b = int(frame) % nf_b
 
+        sel_a, eff_bv_a = _resolve_body_selection(mdl, body_value=bv_a, body_selection=body_selection, sync_linked_bodyparts=sync_linked_bodyparts)
+        sel_b, eff_bv_b = _resolve_body_selection(mdl_b, body_value=bv_b, body_selection=(None if compare_body_value is not None else body_selection), sync_linked_bodyparts=sync_linked_bodyparts)
+
         union_bounds = None
         if shared_camera and preset != "fpv":
-            _, b_a = _collect_skinned_batches(mdl, compute_goldsrc_bone_matrices_np(mdl, seq_a, f_a))
-            _, b_b = _collect_skinned_batches(mdl_b, compute_goldsrc_bone_matrices_np(mdl_b, seq_b, f_b))
+            _, b_a = _collect_skinned_batches(mdl, compute_goldsrc_bone_matrices_np(mdl, seq_a, f_a), body_selection=sel_a, skin_family=skin_family)
+            _, b_b = _collect_skinned_batches(mdl_b, compute_goldsrc_bone_matrices_np(mdl_b, seq_b, f_b), body_selection=sel_b, skin_family=skin_family)
             union_bounds = np.concatenate([np.minimum(b_a[:3], b_b[:3]), np.maximum(b_a[3:], b_b[3:])])
 
         phase_tag = f" · phase {animation_phase:.2f}" if animation_phase is not None else ""
+        btag_a = f" · body={eff_bv_a}" if (eff_bv_a > 0 or eff_bv_b > 0 or mdl.max_body_value() > 0) else ""
+        btag_b = f" · body={eff_bv_b}" if (eff_bv_a > 0 or eff_bv_b > 0 or mdl_b.max_body_value() > 0) else ""
         img_a, meta_a = render_mdl_headless_image(
             mdl, width=cell_width, height=cell_height, fov_deg=fov_deg,
             goldsrc_horizontal_fov=goldsrc_horizontal_fov,
             camera_preset=preset, sequence=seq_a, frame=f_a,
+            body_value=eff_bv_a, skin_family=skin_family,
             override_bounds=union_bounds,
             lighting_preset=lighting_preset, show_bones=show_bones,
             show_hitboxes=show_hitboxes, wireframe=wireframe,
-            hud_label=f"A: {mdl.path.name} ({mdl.total_triangles()} tris · f{f_a}/{nf_a}{phase_tag})",
+            hud_label=f"A: {mdl.path.name}{btag_a} (f{f_a}/{nf_a}{phase_tag})",
         )
         img_b, meta_b = render_mdl_headless_image(
             mdl_b, width=cell_width, height=cell_height, fov_deg=fov_deg,
             goldsrc_horizontal_fov=goldsrc_horizontal_fov,
             camera_preset=preset, sequence=seq_b, frame=f_b,
+            body_value=eff_bv_b, skin_family=skin_family,
             override_bounds=union_bounds,
             lighting_preset=lighting_preset, show_bones=show_bones,
             show_hitboxes=show_hitboxes, wireframe=wireframe,
-            hud_label=f"B: {mdl_b.path.name} ({mdl_b.total_triangles()} tris · f{f_b}/{nf_b}{phase_tag})",
+            hud_label=f"B: {mdl_b.path.name}{btag_b} (f{f_b}/{nf_b}{phase_tag})",
         )
         sheet = Image.new("RGB", (cell_width * 2 + 4, cell_height), (246, 196, 83))
         sheet.paste(img_a, (0, 0))
@@ -795,10 +908,82 @@ def render_mdl_contact_sheet_png(
             "height": sheet.height,
             "shared_camera": bool(shared_camera),
             "animation_phase": animation_phase,
+            "body_value_a": eff_bv_a,
+            "body_value_b": eff_bv_b,
             "before": meta_a,
             "after": meta_b,
             "delta_tris": mdl_b.total_triangles() - mdl.total_triangles(),
             "delta_bytes": mdl_b.file_size - mdl.file_size,
+        }
+
+    if mode_l == "body_variants":
+        if body_values:
+            bvs = [max(0, int(v)) for v in body_values[:16]]
+        else:
+            bvs = [v["body_value"] for v in mdl.enumerate_body_variants(max_items=16)]
+        if not bvs:
+            bvs = [0]
+
+        seq_idx = _resolve_sequence_index(mdl, sequence)
+        nf = max(1, mdl.sequences[seq_idx].numframes) if mdl.sequences else 1
+        f_i = int(round(max(0.0, min(1.0, float(animation_phase))) * max(0, nf - 1))) if animation_phase is not None else (int(frame) % nf)
+        preset = "fpv" if is_v else "iso"
+
+        union_bounds = None
+        if shared_camera and preset != "fpv":
+            bm = compute_goldsrc_bone_matrices_np(mdl, seq_idx, f_i)
+            for bv in bvs:
+                _, bb = _collect_skinned_batches(mdl, bm, body_selection=mdl.decode_body_value(bv), skin_family=skin_family)
+                if union_bounds is None:
+                    union_bounds = bb.copy()
+                else:
+                    union_bounds = np.concatenate([np.minimum(union_bounds[:3], bb[:3]), np.maximum(union_bounds[3:], bb[3:])])
+
+        cells_v: list[Image.Image] = []
+        metas_v: list[dict[str, Any]] = []
+        for bv in bvs:
+            sel = mdl.decode_body_value(bv)
+            part_names = []
+            for bp, sm_i in zip(mdl.bodyparts, sel):
+                if len(bp.submodels) > 1:
+                    nm = bp.submodels[sm_i].name
+                    if nm not in part_names:
+                        part_names.append(nm)
+            tag = ", ".join(part_names[:3])
+            lbl = f"body={bv}" + (f" · {tag}" if tag else "")
+            im, mt = render_mdl_headless_image(
+                mdl, width=cell_width, height=cell_height, fov_deg=fov_deg,
+                goldsrc_horizontal_fov=goldsrc_horizontal_fov,
+                camera_preset=preset, sequence=seq_idx, frame=f_i,
+                body_value=bv, skin_family=skin_family,
+                override_bounds=union_bounds,
+                lighting_preset=lighting_preset, show_bones=show_bones,
+                show_hitboxes=show_hitboxes, wireframe=wireframe,
+                hud_label=lbl,
+            )
+            cells_v.append(im)
+            metas_v.append(mt)
+
+        n_c = len(cells_v)
+        cols = 1 if n_c == 1 else (2 if n_c <= 4 else (3 if n_c <= 9 else 4))
+        rows = (n_c + cols - 1) // cols
+        pad = 4
+        sheet = Image.new("RGB", (cell_width * cols + pad * (cols - 1), cell_height * rows + pad * (rows - 1)), (32, 38, 50))
+        for idx, im in enumerate(cells_v):
+            r, c = divmod(idx, cols)
+            sheet.paste(im, (c * (cell_width + pad), r * (cell_height + pad)))
+        out = Path(out_png_path).resolve()
+        out.parent.mkdir(parents=True, exist_ok=True)
+        sheet.save(out, format="PNG")
+        return {
+            "mode": "body_variants",
+            "out_path": str(out),
+            "width": sheet.width,
+            "height": sheet.height,
+            "body_values": bvs,
+            "max_body_value": mdl.max_body_value(),
+            "shared_camera": bool(shared_camera),
+            "cells": metas_v,
         }
 
     cells: list[Image.Image] = []
@@ -811,7 +996,10 @@ def render_mdl_contact_sheet_png(
         for f_i in frames:
             im, mt = render_mdl_headless_image(
                 mdl, width=cell_width, height=cell_height, fov_deg=fov_deg,
+                goldsrc_horizontal_fov=goldsrc_horizontal_fov,
                 camera_preset=preset, sequence=seq_idx, frame=f_i,
+                body_value=body_value, body_selection=body_selection,
+                sync_linked_bodyparts=sync_linked_bodyparts, skin_family=skin_family,
                 lighting_preset=lighting_preset, show_bones=show_bones,
                 show_hitboxes=show_hitboxes, wireframe=wireframe,
             )
@@ -822,7 +1010,11 @@ def render_mdl_contact_sheet_png(
         for pr in presets:
             im, mt = render_mdl_headless_image(
                 mdl, width=cell_width, height=cell_height, fov_deg=fov_deg,
+                goldsrc_horizontal_fov=goldsrc_horizontal_fov,
                 camera_preset=pr, sequence=sequence, frame=frame,
+                animation_phase=animation_phase,
+                body_value=body_value, body_selection=body_selection,
+                sync_linked_bodyparts=sync_linked_bodyparts, skin_family=skin_family,
                 lighting_preset=lighting_preset, show_bones=show_bones,
                 show_hitboxes=show_hitboxes, wireframe=wireframe,
             )

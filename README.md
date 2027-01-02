@@ -6,7 +6,7 @@
 
 **Единая современная 3D-студия для Counter-Strike 1.6 и Half-Life 1 (GoldSrc) — модели, Lossless QEM, слои свечения и грима, MCP-сервер для ИИ-агентов, спрайты, 3D-карты `.bsp`, FastDL, звуки WAV, паки скинов и плагины AMXX 1.10 в одной программе.**
 
-[![Version](https://img.shields.io/badge/Версия-v3.9.0-E5AE3B?style=for-the-badge)](../../releases/latest)
+[![Version](https://img.shields.io/badge/Версия-v3.9.1-E5AE3B?style=for-the-badge)](../../releases/latest)
 [![Platform](https://img.shields.io/badge/Windows-7%20SP1%20%E2%80%93%2011%20x64-1F6FEB?style=for-the-badge&logo=windows)](../../releases/latest)
 [![Linux](https://img.shields.io/badge/Linux-x86__64%20%7C%20arm64%20untested-2EA043?style=for-the-badge&logo=linux)](../../releases/latest)
 [![Engine](https://img.shields.io/badge/Engine-GoldSrc%20%2F%20CS%201.6%20%2F%20HL1-B52026?style=for-the-badge)](#-полный-список-всех-возможностей-программы)
@@ -53,14 +53,14 @@
 
 ## 📥 Скачать готовую программу (без установки Python)
 
-Перейдите на страницу **[Releases (v3.9.0)](../../releases/latest)** и выберите удобный вариант:
+Перейдите на страницу **[Releases (v3.9.1)](../../releases/latest)** и выберите удобный вариант:
 
 | Файл | Для кого | Описание |
 |---|---|---|
-| **`SPARTA_3D_Model_Studio_PRO_v3.9.0_Setup_Win7-11_x64.exe`** | Windows 7 SP1 – 11 x64 | Классический установщик с ярлыком на рабочем столе и в меню «Пуск» |
-| **`SPARTA_3D_Model_Studio_PRO_v3.9.0_Win7-11.zip`** | Windows 7 SP1 – 11 x64 | **1 автономный `.exe` файл** внутри ZIP (поддерживает и GUI, и `--mcp`!) |
-| **`SPARTA_3D_Model_Studio_PRO_v3.9.0_Portable_Win7-11_x64.zip`** | Windows 7 SP1 – 11 x64 | Портативная версия (мгновенный старт, хранит настройки рядом с собой) |
-| **`SPARTA_3D_Model_Studio_PRO_v3.9.0_Linux.tar.gz`** | Linux (`x86_64`; `arm64` — не тестировалось на железе) | Linux Edition (исходники + `.venv_linux`, `install_linux.sh`, `--onedir` сборка и нативный `mdldec`) |
+| **`SPARTA_3D_Model_Studio_PRO_v3.9.1_Setup_Win7-11_x64.exe`** | Windows 7 SP1 – 11 x64 | Классический установщик с ярлыком на рабочем столе и в меню «Пуск» |
+| **`SPARTA_3D_Model_Studio_PRO_v3.9.1_Win7-11.zip`** | Windows 7 SP1 – 11 x64 | **1 автономный `.exe` файл** внутри ZIP (поддерживает и GUI, и `--mcp`!) |
+| **`SPARTA_3D_Model_Studio_PRO_v3.9.1_Portable_Win7-11_x64.zip`** | Windows 7 SP1 – 11 x64 | Портативная версия (мгновенный старт, хранит настройки рядом с собой) |
+| **`SPARTA_3D_Model_Studio_PRO_v3.9.1_Linux.tar.gz`** | Linux (`x86_64`; `arm64` — не тестировалось на железе) | Linux Edition (исходники + `.venv_linux`, `install_linux.sh`, `--onedir` сборка и нативный `mdldec`) |
 
 > **Быстрый старт за 30 секунд:** запустите программу → перетащите любой файл `.mdl / .spr / .bsp / .mp3 / .wav / .wad / .glb` (из **CS 1.6 `cstrike/`** или **Half-Life 1 `valve/`**) в окно → выберите нужную задачу справа → сохраните через `Ctrl+S`.
 >
@@ -359,6 +359,11 @@
 ---
 
 ## 🚀 Полный список всех возможностей программы
+
+### Новое в v3.9.1: Body Value (HLAM), синхронизация связанных частей, фикс обновлений и аудит безопасности
+- **🧩 Общий GoldSrc `Body Value` (`pev_body`) + синхронизация `Trim0 / Trim1 / Trim2`:** спинбокс `Body Value` в левой панели (двусторонняя связь с `Часть` / `Скин`, как в Half-Life Asset Manager), авто-синхронизация связанных частей (и с общим `base=1`, и с раздельными `base`) и сохранение общего `bp.base` при бинарной записи `.mdl`.
+- **🤖 `Body Value` и `mode="body_variants"` в MCP-рендере:** `mdl_inspect` отдаёт `max_body_value` и `body_variants`, `mdl_render` / `mdl_render_sheet` рендерят любой `body_value` или сразу сетку всех вариантов модели (`mode="body_variants"`) с общей камерой.
+- **🔒 Фикс проверки обновлений GitHub и полный аудит:** вшит Mozilla CA bundle `certifi` (исправлен `_ssl.c:1149` на Windows), починен показ даты и полного списка изменений, добавлен fallback при лимите API 403, закрыты Zip-Slip / Path Traversal, риск `texturechain`-зависания при склейке в `worldspawn`, краш `sparta-3d-studio` на Linux и сброс динамических подписей при `RU | EN`.
 
 ### Новое в v3.9.0: BSP CSG Студия, живой RU | EN, 28 MCP-инструментов, HL1/HLDM и Hausdorff
 - **🧱 BSP CSG Студия без Hammer (`Карты и звук → BSP CSG: клипноды, коллизии .mdl и склейка`):**

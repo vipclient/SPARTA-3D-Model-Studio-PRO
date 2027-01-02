@@ -70,6 +70,7 @@ from sparta_studio.core.v35_updates_presets import (
 from sparta_studio.qt_compat import QtCore, QtGui, QtWidgets, qt_event_pos
 from sparta_studio.ui.gl_viewport import GoldSrcGLViewport, compute_goldsrc_bone_matrices
 from sparta_studio.ui.v30_dialogs import _pil_to_pix, _run_async_dlg, _step_banner
+from sparta_studio.ui.worker import StudioWorker
 
 Qt = QtCore.Qt
 QPointF = QtCore.QPointF
@@ -2132,14 +2133,14 @@ class PresetsAndUpdatesDialog(StudioDialog):
         ))
 
         u_row = QHBoxLayout()
-        bCheck = QPushButton("🔍 Проверить обновления на GitHub Releases сейчас")
-        bCheck.setProperty("accent", "sparta")
-        bCheck.setMinimumHeight(38)
-        bCheck.clicked.connect(self._check_updates)
+        self.btnCheckUpdates = QPushButton("🔍 Проверить обновления на GitHub Releases сейчас")
+        self.btnCheckUpdates.setProperty("accent", "sparta")
+        self.btnCheckUpdates.setMinimumHeight(38)
+        self.btnCheckUpdates.clicked.connect(self._check_updates)
         bOpenWeb = QPushButton("🌐 Открыть страницу релизов GitHub")
         bOpenWeb.setMinimumHeight(38)
-        bOpenWeb.clicked.connect(lambda: webbrowser.open(self._latest_release_url))
-        u_row.addWidget(bCheck, 2)
+        bOpenWeb.clicked.connect(self._open_releases_page)
+        u_row.addWidget(self.btnCheckUpdates, 2)
         u_row.addWidget(bOpenWeb, 1)
         l2.addLayout(u_row)
 
@@ -2169,7 +2170,7 @@ class PresetsAndUpdatesDialog(StudioDialog):
             blob = f"{pr.get('name', '')} {pr.get('category', '')} {pr.get('description', '')}".lower()
             if q and q not in blob:
                 continue
-            tag = "👤" if pr.get("user_custom") else "⭐"
+            tag = "👤" if not pr.get("builtin", True) else "⭐"
             it = QListWidgetItem(f"{tag} {pr.get('name', 'Preset')}")
             it.setData(Qt.ItemDataRole.UserRole, pr)
             self.listPresets.addItem(it)
@@ -2217,12 +2218,26 @@ class PresetsAndUpdatesDialog(StudioDialog):
         self.presetLaunchRequested.emit(pr)
         self.accept()
 
+    def _open_releases_page(self) -> None:
+        url = str(self._latest_release_url or "").strip()
+        if not url.startswith("https://github.com/vipclient/SPARTA-3D-Model-Studio-PRO/"):
+            url = "https://github.com/vipclient/SPARTA-3D-Model-Studio-PRO/releases"
+        webbrowser.open(url)
+
     def _check_updates(self) -> None:
+        if not self.btnCheckUpdates.isEnabled():
+            return
+        self.btnCheckUpdates.setEnabled(False)
+        self.lblUpdateStatus.setText("Проверяю последний релиз на GitHub Releases...")
+
         def _done(res: dict[str, Any]) -> None:
+            self.btnCheckUpdates.setEnabled(True)
             if not res.get("ok"):
                 self.lblUpdateStatus.setText(f"Не удалось проверить GitHub: {res.get('error', 'нет сети')}")
                 return
-            self._latest_release_url = res.get("html_url") or self._latest_release_url
+            cand_url = str(res.get("html_url") or "")
+            if cand_url.startswith("https://github.com/vipclient/SPARTA-3D-Model-Studio-PRO/"):
+                self._latest_release_url = cand_url
             if res.get("has_update"):
                 self.lblUpdateStatus.setText(
                     f"Доступно обновление: {res['latest_tag']} (у вас v{res['current_version']})."
@@ -2231,17 +2246,26 @@ class PresetsAndUpdatesDialog(StudioDialog):
                 self.lblUpdateStatus.setText(
                     f"У вас установлена актуальная версия (v{res['current_version']}, последний релиз GitHub: {res['latest_tag']})."
                 )
-            lines = [f"Релиз: {res.get('title', res.get('latest_tag'))}", f"Дата: {res.get('published_at', '')}", ""]
+            lines = [f"Релиз: {res.get('title') or res.get('latest_tag')}"]
+            if res.get("published_at"):
+                lines.append(f"Дата: {res['published_at']}")
+            lines.append("")
             if res.get("assets"):
                 lines.append("Файлы релиза:")
                 for a in res["assets"]:
                     lines.append(f"  • {a['name']} ({a['size_mb']:.1f} МБ)")
                 lines.append("")
-            lines.append(res.get("body", ""))
+            changelog = res.get("body") or res.get("notes") or ""
+            if changelog:
+                lines.append(changelog)
             self.txtChangelog.setPlainText("\n".join(lines))
 
-        _run_async_dlg(
-            self, "Запрос к GitHub Releases API...",
-            check_github_latest_release, _done, "Ошибка проверки обновлений",
-            current_version=APP_VERSION,
-        )
+        def _on_err(msg: str) -> None:
+            self.btnCheckUpdates.setEnabled(True)
+            self.lblUpdateStatus.setText(f"Не удалось проверить GitHub: {msg}")
+
+        w = StudioWorker(check_github_latest_release, current_version=APP_VERSION)
+        w.finishedOk.connect(_done)
+        w.failed.connect(_on_err)
+        self._active_worker = w
+        w.start()

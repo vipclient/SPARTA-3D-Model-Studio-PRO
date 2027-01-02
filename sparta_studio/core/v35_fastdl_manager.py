@@ -63,22 +63,22 @@ def scan_cstrike_for_fastdl(
     total_bytes = 0
 
     candidates: list[Path] = []
-    # Root .wad files
+    # Root .wad files (skip symlinks so FastDL scan cannot exfiltrate files outside cstrike/)
     for f in root.glob("*.wad"):
-        if f.is_file():
+        if not f.is_symlink() and f.is_file():
             candidates.append(f)
     # Allowed subdirectories (or if user picked a subfolder directly, scan it too!)
-    has_std_dirs = any((root / d).is_dir() for d in FASTDL_ALLOWED_DIRS)
+    has_std_dirs = any((root / d).is_dir() and not (root / d).is_symlink() for d in FASTDL_ALLOWED_DIRS)
     if has_std_dirs:
         for d in sorted(FASTDL_ALLOWED_DIRS):
             sub = root / d
-            if sub.is_dir():
+            if sub.is_dir() and not sub.is_symlink():
                 for f in sub.rglob("*"):
-                    if f.is_file():
+                    if not f.is_symlink() and f.is_file():
                         candidates.append(f)
     else:
         for f in root.rglob("*"):
-            if f.is_file():
+            if not f.is_symlink() and f.is_file():
                 candidates.append(f)
 
     for f in candidates:
@@ -153,6 +153,7 @@ def build_incremental_bz2_mirror(
     raw_bytes_total = 0
     bz2_bytes_total = 0
 
+    need_raw = keep_raw_copy or (not compress_bz2)
     for item in scan["files"]:
         src_f = Path(item["disk_path"])
         rel = item["rel_path"].lower() if lowercase_paths else item["rel_path"]
@@ -166,7 +167,7 @@ def build_incremental_bz2_mirror(
         unchanged = (
             old_manifest.get(rel) == digest
             and ((not compress_bz2) or dst_bz2.is_file())
-            and ((not keep_raw_copy) or dst_raw.is_file())
+            and ((not need_raw) or dst_raw.is_file())
         )
         if unchanged:
             skipped_unchanged += 1
@@ -228,7 +229,9 @@ def probe_live_fastdl_url(
             url = f"{base}/{quoted}{suffix}"
             req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "Half-Life/1.1.2.7 SPARTA-FastDL-Check"})
             try:
-                with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
+                from sparta_studio.core.v35_updates_presets import urlopen_tls
+
+                with urlopen_tls(req, timeout=timeout_sec) as resp:
                     ms = int(round((time.perf_counter() - t0) * 1000))
                     clen = int(resp.headers.get("Content-Length") or 0)
                     return {

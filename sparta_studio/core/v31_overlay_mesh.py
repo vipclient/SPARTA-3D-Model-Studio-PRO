@@ -1234,7 +1234,31 @@ def _write_assembled_mdl(
 
     bp_table_off = _align4(buf)
     buf.extend(b"\x00" * (len(all_bp_subs) * 76))
-    bp_base_acc = 1
+    # Preserve original GoldSrc bp.base (including shared bases like Trim0/Trim1/Trim2 base=1!)
+    orig_bases: list[int] = []
+    if len(all_bp_subs) == len(mdl.bodyparts) and all(
+        int(mdl.bodyparts[i].base) >= 1 and len(all_bp_subs[i][1]) == len(mdl.bodyparts[i].submodels)
+        for i in range(len(all_bp_subs))
+    ):
+        orig_bases = [int(bp.base) for bp in mdl.bodyparts]
+    else:
+        acc = 1
+        seen_shared: dict[int, tuple[int, int]] = {}
+        for bpi, (_, subs) in enumerate(all_bp_subs):
+            n_cur = max(1, len(subs))
+            ob = int(mdl.bodyparts[bpi].base) if bpi < len(mdl.bodyparts) else 0
+            # Check if original model had multiple bodyparts sharing this exact base
+            same_orig = [k for k, obp in enumerate(mdl.bodyparts) if ob >= 1 and int(obp.base) == ob]
+            if len(same_orig) > 1:
+                if ob not in seen_shared:
+                    max_n = max(max(1, len(all_bp_subs[k][1])) for k in same_orig if k < len(all_bp_subs))
+                    seen_shared[ob] = (acc, max_n)
+                    acc *= max_n
+                orig_bases.append(seen_shared[ob][0])
+            else:
+                orig_bases.append(acc)
+                acc *= n_cur
+
     for bpi, (bp_name, subs) in enumerate(all_bp_subs):
         sm_table_off = _align4(buf)
         buf.extend(b"\x00" * (len(subs) * 112))
@@ -1244,10 +1268,9 @@ def _write_assembled_mdl(
             bp_table_off + bpi * 76,
             _safe_cstr64(bp_name, fallback=f"body_{bpi}"),
             len(subs),
-            bp_base_acc,
+            orig_bases[bpi],
             sm_table_off,
         )
-        bp_base_acc *= max(1, len(subs))
 
         for smi, sub in enumerate(subs):
             sm_at = sm_table_off + smi * 112

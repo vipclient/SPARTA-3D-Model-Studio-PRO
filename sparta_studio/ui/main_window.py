@@ -998,6 +998,16 @@ class SpartaMainWindow(QMainWindow):
             cb.setMinimumContentsLength(8)
             cb.setToolTip(tip)
             form.addRow(cap, cb)
+        self.sbBodyValue = QSpinBox()
+        self.sbBodyValue.setRange(0, 0)
+        self.sbBodyValue.setToolTip("Общий GoldSrc Body Value (pev_body), как в Half-Life Asset Manager. Переключает все части модели синхронно.")
+        self.sbBodyValue.valueChanged.connect(self._on_body_value_changed)
+        form.addRow("Body Value", self.sbBodyValue)
+        self.chkSyncLinkedBody = QCheckBox("Синхр. связанные части")
+        self.chkSyncLinkedBody.setChecked(True)
+        self.chkSyncLinkedBody.setToolTip("Автоматически переключать связанные части модели (например Trim0 / Trim1 / Trim2) вместе, как в HLAM.")
+        self.chkSyncLinkedBody.setVisible(False)
+        form.addRow(self.chkSyncLinkedBody)
         self.cbBodyPart.currentIndexChanged.connect(self._sync_submodel_combo)
         self.cbSubmodel.currentIndexChanged.connect(self._on_submodel_changed)
         self.cbSkinFam.currentIndexChanged.connect(lambda idx: self.viewport.set_skin_family(max(0, idx)))
@@ -2490,12 +2500,45 @@ class SpartaMainWindow(QMainWindow):
         self.cbBodyPart.blockSignals(True)
         self.cbBodyPart.clear()
         self.cbPolySub.clear(); self.cbPolySub.addItem("Вся модель", "")
+        linked_groups = m.find_linked_bodypart_groups()
+        linked_map: dict[int, dict[str, Any]] = {}
+        for g in linked_groups:
+            for idx in g["indices"]:
+                linked_map[idx] = g
         for bp in m.bodyparts:
             self.cbBodyPart.addItem(f"{bp.name} ({len(bp.submodels)})", bp.index)
+            g = linked_map.get(bp.index)
+            bp_tip = f"{bp.name}: {len(bp.submodels)} вар. · base={m.effective_bodypart_base(bp.index)}"
+            if g:
+                bp_tip += f"\nСвязана с: {', '.join(g['names'])}"
+            self.cbBodyPart.setItemData(self.cbBodyPart.count() - 1, bp_tip, Qt.ItemDataRole.ToolTipRole)
             for sm in bp.submodels:
                 if sm.name != "blank":
                     self.cbPolySub.addItem(f"{bp.name} / {sm.name} ({sm.numtris} полиг.)", sm.name)
         self.cbBodyPart.blockSignals(False)
+
+        # Body Value (pev_body) + linked parts sync (HLAM parity)
+        max_bv = m.max_body_value()
+        cur_bv = self.viewport.primary.body_value if self.viewport.primary else 0
+        self.sbBodyValue.blockSignals(True)
+        self.sbBodyValue.setRange(0, max(0, max_bv))
+        self.sbBodyValue.setSuffix(f" / {max_bv}" if max_bv > 0 else "")
+        self.sbBodyValue.setValue(min(cur_bv, max_bv))
+        self.sbBodyValue.setEnabled(max_bv > 0)
+        self.sbBodyValue.blockSignals(False)
+
+        if linked_groups:
+            names_preview = " / ".join(linked_groups[0]["names"][:4])
+            if len(linked_groups[0]["names"]) > 4:
+                names_preview += "…"
+            ru_lbl = f"Синхр. ({names_preview})"
+            self.chkSyncLinkedBody.setProperty("_i18n_ru_text", ru_lbl)
+            self.chkSyncLinkedBody.setText(ru_lbl if get_language() == "ru" else f"Sync ({names_preview})")
+            self.chkSyncLinkedBody.setChecked(True)
+            self.chkSyncLinkedBody.setVisible(True)
+        else:
+            self.chkSyncLinkedBody.setVisible(False)
+
         self._sync_submodel_combo()
 
         # Skin families
@@ -2617,11 +2660,28 @@ class SpartaMainWindow(QMainWindow):
         self.cbSubmodel.setCurrentIndex(min(cur, max(0, len(bp.submodels) - 1)))
         self.cbSubmodel.blockSignals(False)
 
+    def _sync_body_value_spin(self) -> None:
+        if not self.mdl or not self.viewport.primary:
+            return
+        bv = int(self.viewport.primary.body_value)
+        self.sbBodyValue.blockSignals(True)
+        self.sbBodyValue.setValue(max(self.sbBodyValue.minimum(), min(bv, self.sbBodyValue.maximum())))
+        self.sbBodyValue.blockSignals(False)
+
     def _on_submodel_changed(self, sm_idx: int) -> None:
         bp_idx = self.cbBodyPart.currentIndex()
         if sm_idx >= 0 and bp_idx >= 0:
-            self.viewport.set_body_submodel(bp_idx, sm_idx)
+            sync_linked = bool(self.chkSyncLinkedBody.isChecked()) if not self.chkSyncLinkedBody.isHidden() else True
+            self.viewport.set_body_submodel(bp_idx, sm_idx, sync_linked=sync_linked)
+            self._sync_body_value_spin()
             self._refresh_baked_mesh_layers_ui()
+
+    def _on_body_value_changed(self, body_val: int) -> None:
+        if not self.mdl or not self.viewport.primary:
+            return
+        self.viewport.set_body_value(body_val)
+        self._sync_submodel_combo()
+        self._refresh_baked_mesh_layers_ui()
 
     def _on_texture_selected(self, row: int) -> None:
         if not self.mdl or not (0 <= row < len(self.mdl.textures)):
@@ -2752,6 +2812,28 @@ class SpartaMainWindow(QMainWindow):
             clear_crash_recovery()
 
     def closeEvent(self, event) -> None:
+        # Stop all periodic timers cleanly before teardown
+        for tname in ("_decal_timer", "_rc_timer", "_ovl_preview_timer", "_ovl_watch_timer", "_autosave_timer"):
+            tm = getattr(self, tname, None)
+            if tm is not None and hasattr(tm, "stop"):
+                try:
+                    tm.stop()
+                except Exception:
+                    pass
+        if getattr(self, "viewport", None) is not None:
+            vt = getattr(self.viewport, "_timer", None)
+            if vt is not None:
+                try:
+                    vt.stop()
+                except Exception:
+                    pass
+        # Wait gracefully for any running async worker so Qt never aborts on a destroyed QThread
+        w = getattr(self, "_active_worker", None)
+        if w is not None and hasattr(w, "isRunning") and w.isRunning():
+            try:
+                w.wait(2500)
+            except Exception:
+                pass
         self.settings.setValue("geometry_v2", self.saveGeometry())
         self.settings.setValue("windowState_v3", self.saveState())
         self.settings.setValue("maximized_v2", self.isMaximized())

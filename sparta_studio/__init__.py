@@ -1,6 +1,6 @@
 """SPARTA 3D Model Studio PRO — Counter-Strike 1.6 / GoldSrc 3D Suite."""
 
-__version__ = "3.9.0"
+__version__ = "3.9.1"
 __author__ = "SPARTA"
 __project__ = "CS-SPARTA.COM"
 

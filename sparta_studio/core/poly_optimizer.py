@@ -624,10 +624,12 @@ def optimize_mdl_binary(
                 pl = ms.positions[: nt * 3].astype(np.float64)
                 nl = ms.normals[: nt * 3].astype(np.float64)
                 if n_bones > 0:
+                    nb_arr = np.clip(ms.norm_bones[: nt * 3].astype(np.int32), 0, n_bones - 1) if len(ms.norm_bones) >= nt * 3 else vb
                     rm = bmats[vb, :, :3].astype(np.float64)
                     tr = bmats[vb, :, 3].astype(np.float64)
+                    rn = bmats[nb_arr, :, :3].astype(np.float64)
                     pw = np.einsum("nij,nj->ni", rm, pl) + tr
-                    nw = np.einsum("nij,nj->ni", rm, nl)
+                    nw = np.einsum("nij,nj->ni", rn, nl)
                 else:
                     pw = pl
                     nw = nl
@@ -690,6 +692,7 @@ def optimize_mdl_binary(
                 res = decimate_submodel_attribute_qem(
                     res["tri_pos"], res["tri_norm"], res["tri_uv"], res["tri_bone"], res["tri_mat"],
                     mat_names=mat_names, mat_tex_sizes=mat_tex_sizes, bone_names=bone_names,
+                    bone_parents=bone_parents,
                     target_reduction=max(0.15, 1.0 - 1900.0 / float(max(1, res["after_verts"]))),
                     max_geom_rel=0.015, max_normal_deg=30.0, max_uv_px=4.0,
                     lossless_only=False, protect_hands=protect_hands, protect_face=protect_face,
@@ -760,11 +763,26 @@ def optimize_mdl_binary(
     parsed = parse_mdl(out, decode_animations=False)
     val = validate_mdl(parsed, profile_key="auto")
     from sparta_studio.core.qem_attribute_engine import compute_hausdorff_distance_metrics
-    orig_v_chunks = [ms.positions for bp in mdl.bodyparts for sm in bp.submodels for ms in sm.meshes if len(ms.positions)]
-    opt_v_chunks = [ms.positions for bp in parsed.bodyparts for sm in bp.submodels for ms in sm.meshes if len(ms.positions)]
+
+    def _skin_world_cloud(m_obj: MdlModel, b_mats: np.ndarray) -> np.ndarray:
+        chunks: list[np.ndarray] = []
+        nb_m = len(b_mats)
+        for bp_m in m_obj.bodyparts:
+            for sm_m in bp_m.submodels:
+                for ms_m in sm_m.meshes:
+                    if not len(ms_m.positions):
+                        continue
+                    pts = ms_m.positions.astype(np.float64)
+                    if nb_m > 0 and len(ms_m.vert_bones) == len(pts):
+                        vbi = np.clip(ms_m.vert_bones.astype(np.int32), 0, nb_m - 1)
+                        pts = np.einsum("nij,nj->ni", b_mats[vbi, :, :3].astype(np.float64), pts) + b_mats[vbi, :, 3].astype(np.float64)
+                    chunks.append(pts)
+        return np.vstack(chunks) if chunks else np.zeros((0, 3), dtype=np.float64)
+
+    opt_bmats = _compute_bone_matrices(parsed) if parsed.bones else np.zeros((0, 3, 4), dtype=np.float32)
     haus = compute_hausdorff_distance_metrics(
-        np.vstack(orig_v_chunks) if orig_v_chunks else np.zeros((0, 3)),
-        np.vstack(opt_v_chunks) if opt_v_chunks else np.zeros((0, 3)),
+        _skin_world_cloud(mdl, bmats),
+        _skin_world_cloud(parsed, opt_bmats),
     )
     rms_dev = math.sqrt(rms_sq_sum / max(1, rms_cnt))
     if q_scores:

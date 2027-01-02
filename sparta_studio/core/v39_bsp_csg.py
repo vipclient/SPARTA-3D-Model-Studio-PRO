@@ -351,9 +351,11 @@ class BspV30Document:
 
         def _slice(li: int) -> bytes:
             off, ln = lumps[li]
-            if ln <= 0:
+            if off < 0 or ln < 0:
+                raise ValueError(f"Повреждённый заголовок lump {li}: отрицательные off={off}, len={ln}.")
+            if ln == 0:
                 return b""
-            if off < 0 or off + ln > len(data):
+            if off + ln > len(data):
                 raise ValueError(f"Lump {li} выходит за пределы файла (off={off}, len={ln}, size={len(data)}).")
             return data[off : off + ln]
 
@@ -856,19 +858,20 @@ def compact_bsp_trees(doc: BspV30Document) -> None:
     if not doc.models:
         return
 
-    # 1. Compact LUMP_NODES (Hull 0) in model order 0 .. M-1
+    # 1. Compact LUMP_NODES (Hull 0) in model order 0 .. M-1 (iterative preorder — immune to RecursionError)
     if doc.nodes:
         old_nodes = doc.nodes
+        n_old_nodes = len(old_nodes)
         new_nodes: list[BspNode] = []
 
         def _copy_node_tree(root: int) -> int:
-            if root < 0:
-                return root
+            if root < 0 or root >= n_old_nodes:
+                return root if root < 0 else -1
             memo: dict[int, int] = {}
 
-            def _rec(u: int) -> int:
-                if u < 0:
-                    return u
+            def _alloc(u: int) -> int:
+                if u < 0 or u >= n_old_nodes:
+                    return u if u < 0 else -1
                 hit = memo.get(u)
                 if hit is not None:
                     return hit
@@ -876,31 +879,57 @@ def compact_bsp_trees(doc: BspV30Document) -> None:
                 slot = len(new_nodes)
                 new_nodes.append(BspNode(nd.planenum, -1, -1, nd.mins, nd.maxs, nd.firstface, nd.numfaces))
                 memo[u] = slot
-                new_nodes[slot].child0 = _rec(nd.child0)
-                new_nodes[slot].child1 = _rec(nd.child1)
                 return slot
 
-            return _rec(root)
+            root_slot = _alloc(root)
+            stack: list[tuple[int, int, int]] = [(root, root_slot, 0)]
+            while stack:
+                u, slot, child_idx = stack.pop()
+                nd = old_nodes[u]
+                if child_idx == 0:
+                    stack.append((u, slot, 1))
+                    c0 = nd.child0
+                    if c0 < 0 or c0 >= n_old_nodes:
+                        new_nodes[slot].child0 = c0 if c0 < 0 else -1
+                    elif c0 in memo:
+                        new_nodes[slot].child0 = memo[c0]
+                    else:
+                        c0_slot = _alloc(c0)
+                        new_nodes[slot].child0 = c0_slot
+                        stack.append((c0, c0_slot, 0))
+                else:
+                    c1 = nd.child1
+                    if c1 < 0 or c1 >= n_old_nodes:
+                        new_nodes[slot].child1 = c1 if c1 < 0 else -1
+                    elif c1 in memo:
+                        new_nodes[slot].child1 = memo[c1]
+                    else:
+                        c1_slot = _alloc(c1)
+                        new_nodes[slot].child1 = c1_slot
+                        stack.append((c1, c1_slot, 0))
+            return root_slot
 
         new_h0: list[int] = [_copy_node_tree(md.headnode[0]) for md in doc.models]
-        if len(new_nodes) <= MAX_MAP_NODES:
-            doc.nodes = new_nodes
-            for md, h0 in zip(doc.models, new_h0):
-                md.headnode[0] = h0
+        if len(new_nodes) > MAX_MAP_NODES:
+            raise ValueError(f"Превышен лимит GoldSrc MAX_MAP_NODES ({len(new_nodes)} > {MAX_MAP_NODES}) после компактификации.")
+        doc.nodes = new_nodes
+        for md, h0 in zip(doc.models, new_h0):
+            md.headnode[0] = h0
 
-    # 2. Compact LUMP_CLIPNODES (Hulls 1, 2, 3) in canonical (model, hull) order
+    # 2. Compact LUMP_CLIPNODES (Hulls 1, 2, 3) in canonical (model, hull) order (iterative preorder)
     if doc.clipnodes:
         old_clips = doc.clipnodes
+        n_old_clips = len(old_clips)
         new_clips: list[BspClipNode] = []
 
         def _copy_clip_tree(root: int) -> int:
-            if root < 0:
-                return root
+            if root < 0 or root >= n_old_clips:
+                return root if root < 0 else CONTENTS_SOLID
             memo: dict[int, int] = {}
 
-            def _rec(u: int) -> int:
-                if u < 0:
-                    return u
+            def _alloc(u: int) -> int:
+                if u < 0 or u >= n_old_clips:
+                    return u if u < 0 else CONTENTS_SOLID
                 hit = memo.get(u)
                 if hit is not None:
                     return hit
@@ -908,11 +937,35 @@ def compact_bsp_trees(doc: BspV30Document) -> None:
                 slot = len(new_clips)
                 new_clips.append(BspClipNode(cn.planenum, CONTENTS_EMPTY, CONTENTS_EMPTY))
                 memo[u] = slot
-                new_clips[slot].child0 = _rec(cn.child0)
-                new_clips[slot].child1 = _rec(cn.child1)
                 return slot
 
-            return _rec(root)
+            root_slot = _alloc(root)
+            stack: list[tuple[int, int, int]] = [(root, root_slot, 0)]
+            while stack:
+                u, slot, child_idx = stack.pop()
+                cn = old_clips[u]
+                if child_idx == 0:
+                    stack.append((u, slot, 1))
+                    c0 = cn.child0
+                    if c0 < 0 or c0 >= n_old_clips:
+                        new_clips[slot].child0 = c0 if c0 < 0 else CONTENTS_SOLID
+                    elif c0 in memo:
+                        new_clips[slot].child0 = memo[c0]
+                    else:
+                        c0_slot = _alloc(c0)
+                        new_clips[slot].child0 = c0_slot
+                        stack.append((c0, c0_slot, 0))
+                else:
+                    c1 = cn.child1
+                    if c1 < 0 or c1 >= n_old_clips:
+                        new_clips[slot].child1 = c1 if c1 < 0 else CONTENTS_SOLID
+                    elif c1 in memo:
+                        new_clips[slot].child1 = memo[c1]
+                    else:
+                        c1_slot = _alloc(c1)
+                        new_clips[slot].child1 = c1_slot
+                        stack.append((c1, c1_slot, 0))
+            return root_slot
 
         new_h123: list[tuple[int, int, int]] = []
         for md in doc.models:
@@ -921,12 +974,13 @@ def compact_bsp_trees(doc: BspV30Document) -> None:
                 _copy_clip_tree(md.headnode[2]),
                 _copy_clip_tree(md.headnode[3]),
             ))
-        if len(new_clips) <= MAX_MAP_CLIPNODES:
-            doc.clipnodes = new_clips
-            for md, (h1, h2, h3) in zip(doc.models, new_h123):
-                md.headnode[1] = h1
-                md.headnode[2] = h2
-                md.headnode[3] = h3
+        if len(new_clips) > MAX_MAP_CLIPNODES:
+            raise ValueError(f"Превышен лимит GoldSrc MAX_MAP_CLIPNODES ({len(new_clips)} > {MAX_MAP_CLIPNODES}) после компактификации.")
+        doc.clipnodes = new_clips
+        for md, (h1, h2, h3) in zip(doc.models, new_h123):
+            md.headnode[1] = h1
+            md.headnode[2] = h2
+            md.headnode[3] = h3
 
 
 def validate_bsp_structure(doc: BspV30Document) -> dict[str, Any]:
@@ -1004,11 +1058,17 @@ def validate_bsp_structure(doc: BspV30Document) -> dict[str, Any]:
         if fc.planenum >= n_planes:
             errors.append(f"face[{i}].planenum={fc.planenum} >= {n_planes}")
             break
-        if fc.texinfo >= n_ti:
-            errors.append(f"face[{i}].texinfo={fc.texinfo} >= {n_ti}")
+        if fc.texinfo < 0 or fc.texinfo >= n_ti:
+            errors.append(f"face[{i}].texinfo={fc.texinfo} out of range 0..{n_ti - 1}")
             break
-        if fc.firstedge < 0 or fc.firstedge + fc.numedges > n_se:
+        if fc.numedges < 0 or fc.firstedge < 0 or fc.firstedge + fc.numedges > n_se:
             errors.append(f"face[{i}] surfedges {fc.firstedge}+{fc.numedges} > {n_se}")
+            break
+
+    n_edges = len(doc.edges)
+    for i, se in enumerate(doc.surfedges):
+        if abs(se) >= n_edges:
+            errors.append(f"surfedges[{i}]={se} out of range |se|<{n_edges}")
             break
 
     for i, (v0, v1) in enumerate(doc.edges):
@@ -1618,7 +1678,7 @@ def _insert_worldspawn_leaves_and_repack_pvs(
     if len(doc.leafs) + k > MAX_MAP_LEAFS:
         raise ValueError(f"Превышен лимит GoldSrc MAX_MAP_LEAFS ({MAX_MAP_LEAFS}).")
 
-    # 1. Remap ALL existing nodes referencing real submodel leaves (insert_at <= leaf_idx < old_leaf_count)
+    # 1. Remap ALL existing nodes and single-leaf submodels referencing real submodel leaves
     old_leaf_count = len(doc.leafs)
     for nd in doc.nodes:
         if nd.child0 < 0:
@@ -1629,6 +1689,11 @@ def _insert_worldspawn_leaves_and_repack_pvs(
             li = -(nd.child1 + 1)
             if insert_at <= li < old_leaf_count:
                 nd.child1 = -(li + k + 1)
+    for md in doc.models[1:]:
+        if md.headnode[0] < 0:
+            li = -(md.headnode[0] + 1)
+            if insert_at <= li < old_leaf_count:
+                md.headnode[0] = -(li + k + 1)
 
     # 2. Splice new worldspawn leaves right after old_visleafs
     doc.leafs[insert_at:insert_at] = new_leaves
@@ -2201,16 +2266,26 @@ def render_clipnode_slice_rgba(
             nd_c1 = np.array([c.child1 for c in doc.clipnodes], dtype=np.int32)
             lf_c = None
 
-        active = np.flatnonzero(cur >= 0)
-        for _ in range(256):
+        n_nd_arr = len(nd_p)
+        n_pl_arr = len(pl_nx)
+        active = np.flatnonzero((cur >= 0) & (cur < n_nd_arr))
+        for _ in range(4096):
             if active.size == 0:
                 break
             nodes_a = cur[active]
             pnums = nd_p[nodes_a]
+            valid_p = (pnums >= 0) & (pnums < n_pl_arr)
+            if not np.all(valid_p):
+                cur[active[~valid_p]] = CONTENTS_SOLID
+                active = active[valid_p]
+                if active.size == 0:
+                    break
+                nodes_a = cur[active]
+                pnums = nd_p[nodes_a]
             d = pl_nx[pnums] * px[active] + pl_ny[pnums] * py[active] + pl_nz[pnums] * z_level - pl_d[pnums]
             nxt = np.where(d >= 0.0, nd_c0[nodes_a], nd_c1[nodes_a])
             cur[active] = nxt
-            active = active[nxt >= 0]
+            active = active[(nxt >= 0) & (nxt < n_nd_arr)]
 
         if hull_idx == 0 and lf_c is not None:
             leaf_mask = cur < 0
@@ -2379,6 +2454,11 @@ def _extract_mdl_point_clusters(
         if not bp.submodels:
             continue
         sub = bp.submodels[0]
+        if sub.numtris == 0:
+            for cand_sm in bp.submodels:
+                if cand_sm.numtris > 0:
+                    sub = cand_sm
+                    break
         bp_pts: list[np.ndarray] = []
         for mesh in sub.meshes:
             if mesh.positions is None or len(mesh.positions) < 3:
@@ -3096,6 +3176,30 @@ def _insert_submodel_into_worldspawn_hull0(
         pending_world_parents.append(parent_li)
         return -(TEMP_BASE + slot + 1)
 
+    claimed_world_faces: set[int] = set()
+
+    def _claim_unique_node_faces(firstface: int, numfaces: int) -> tuple[int, int, list[int]]:
+        """Ensure every live worldspawn node owns disjoint LUMP_FACES indices.
+
+        Prevents GoldSrc R_RecursiveWorldNode from linking surf->texturechain = surf
+        into an infinite loop when a world split plane divides a merged submodel across leaves.
+        """
+        if numfaces <= 0:
+            return 0, 0, []
+        orig_ids = list(range(firstface, firstface + numfaces))
+        if not any(fi in claimed_world_faces for fi in orig_ids):
+            claimed_world_faces.update(orig_ids)
+            return firstface, numfaces, orig_ids
+        new_first = len(dst_doc.faces)
+        new_ids: list[int] = []
+        for fi in orig_ids:
+            fc = dst_doc.faces[fi]
+            new_idx = len(dst_doc.faces)
+            dst_doc.faces.append(BspFace(fc.planenum, fc.side, fc.firstedge, fc.numedges, fc.texinfo, fc.styles, fc.lightofs))
+            claimed_world_faces.add(new_idx)
+            new_ids.append(new_idx)
+        return new_first, len(new_ids), new_ids
+
     def _restrict_b_for_world_leaf(nb_id: int, reg: ConvexPolytope, parent_world_li: int, collected_faces: list[int]) -> int:
         if reg.is_empty:
             return -(parent_world_li + 1)
@@ -3115,18 +3219,35 @@ def _insert_submodel_into_worldspawn_hull0(
         fr, br = reg.split(n, pl.dist)
 
         if fr is None:
-            return _restrict_b_for_world_leaf(nd.child1, br, parent_world_li, collected_faces) if br is not None else -(parent_world_li + 1)
+            if br is None:
+                return -(parent_world_li + 1)
+            # If faces sit coplanar on this split plane, keep back-facing ones attached to the back leaf
+            if nd.numfaces > 0:
+                nf_first, nf_cnt, node_faces = _claim_unique_node_faces(nd.firstface, nd.numfaces)
+                f_back_cop = list(collected_faces) + [fi for fi in node_faces if dst_doc.faces[fi].side != 0]
+                nc1_cop = _restrict_b_for_world_leaf(nd.child1, br, parent_world_li, f_back_cop)
+                mn = (min(nd.mins[0], _clamp_i16(reg.bmin[0])), min(nd.mins[1], _clamp_i16(reg.bmin[1])), min(nd.mins[2], _clamp_i16(reg.bmin[2])))
+                mx = (max(nd.maxs[0], _clamp_i16(reg.bmax[0])), max(nd.maxs[1], _clamp_i16(reg.bmax[1])), max(nd.maxs[2], _clamp_i16(reg.bmax[2])))
+                return dst_doc.alloc_node(nd.planenum, -(parent_world_li + 1), nc1_cop, mn, mx, nf_first, nf_cnt)
+            return _restrict_b_for_world_leaf(nd.child1, br, parent_world_li, collected_faces)
         if br is None:
+            if nd.numfaces > 0:
+                nf_first, nf_cnt, node_faces = _claim_unique_node_faces(nd.firstface, nd.numfaces)
+                f_front_cop = list(collected_faces) + [fi for fi in node_faces if dst_doc.faces[fi].side == 0]
+                nc0_cop = _restrict_b_for_world_leaf(nd.child0, fr, parent_world_li, f_front_cop)
+                mn = (min(nd.mins[0], _clamp_i16(reg.bmin[0])), min(nd.mins[1], _clamp_i16(reg.bmin[1])), min(nd.mins[2], _clamp_i16(reg.bmin[2])))
+                mx = (max(nd.maxs[0], _clamp_i16(reg.bmax[0])), max(nd.maxs[1], _clamp_i16(reg.bmax[1])), max(nd.maxs[2], _clamp_i16(reg.bmax[2])))
+                return dst_doc.alloc_node(nd.planenum, nc0_cop, -(parent_world_li + 1), mn, mx, nf_first, nf_cnt)
             return _restrict_b_for_world_leaf(nd.child0, fr, parent_world_li, collected_faces)
 
-        node_faces = list(range(nd.firstface, nd.firstface + nd.numfaces)) if nd.numfaces > 0 else []
+        nf_first, nf_cnt, node_faces = _claim_unique_node_faces(nd.firstface, nd.numfaces)
         # Faces with side==0 face front (child0), side==1 face back (child1)
         f_front = list(collected_faces) + [fi for fi in node_faces if dst_doc.faces[fi].side == 0]
         f_back = list(collected_faces) + [fi for fi in node_faces if dst_doc.faces[fi].side != 0]
 
         nc0 = _restrict_b_for_world_leaf(nd.child0, fr, parent_world_li, f_front)
         nc1 = _restrict_b_for_world_leaf(nd.child1, br, parent_world_li, f_back)
-        if nc0 == nc1 and nd.numfaces == 0:
+        if nc0 == nc1 and nf_cnt == 0:
             return nc0
         mn = (
             min(nd.mins[0], _clamp_i16(reg.bmin[0])),
@@ -3138,7 +3259,7 @@ def _insert_submodel_into_worldspawn_hull0(
             max(nd.maxs[1], _clamp_i16(reg.bmax[1])),
             max(nd.maxs[2], _clamp_i16(reg.bmax[2])),
         )
-        return dst_doc.alloc_node(nd.planenum, nc0, nc1, mn, mx, nd.firstface, nd.numfaces)
+        return dst_doc.alloc_node(nd.planenum, nc0, nc1, mn, mx, nf_first, nf_cnt)
 
     def _rec_world(nw_id: int, reg: ConvexPolytope) -> int:
         if reg.is_empty:
@@ -3397,6 +3518,7 @@ def merge_external_bsp_model(
             )
             _install_clip_root(dst_doc, final_target, h, nh)
 
+    compact_bsp_trees(dst_doc)
     validation = validate_bsp_structure(dst_doc)
     saved = dst_doc.save(out_path, create_backup=create_backup)
 

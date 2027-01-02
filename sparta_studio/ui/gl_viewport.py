@@ -478,14 +478,18 @@ class _GpuModelSlot:
         self.offset = np.array([offset_x, 0.0, 0.0], dtype=np.float32)
         # Smart default bodygroup selection: if the model would otherwise show 0 tris (e.g. cs-sparta_ct_1.mdl
         # whose single bodygroup starts with 'blank'), auto-pick the first non-empty submodel!
-        sel_body = [0] * len(mdl.bodyparts)
-        init_tris = sum(bp.submodels[0].numtris for bp in mdl.bodyparts if bp.submodels)
+        sel_body = mdl.decode_body_value(0)
+        init_body_value = 0
+        init_tris = sum(bp.submodels[sel_body[bpi]].numtris for bpi, bp in enumerate(mdl.bodyparts) if bp.submodels)
         if init_tris == 0:
             for bpi, bp in enumerate(mdl.bodyparts):
                 for smi, sm in enumerate(bp.submodels):
                     if sm.numtris > 0:
-                        sel_body[bpi] = smi
+                        init_body_value, sel_body = mdl.set_bodygroup_value(init_body_value, bpi, smi, sync_linked=True)
                         break
+                if sum(b.submodels[sel_body[i]].numtris for i, b in enumerate(mdl.bodyparts) if b.submodels) > 0:
+                    break
+        self.body_value: int = init_body_value
         self.selected_body: list[int] = sel_body
         self.selected_skin: int = 0
         # Smart default sequence: if sequence 0 is a lying-down death pose, pick first standing idle pose!
@@ -1214,11 +1218,37 @@ class GoldSrcGLViewport(QOpenGLWidget):
         self.ref_hitbox_boxes = list(boxes) if boxes else []
         self.update()
 
-    def set_body_submodel(self, bp_idx: int, sm_idx: int) -> None:
+    def set_body_submodel(self, bp_idx: int, sm_idx: int, *, sync_linked: bool = True) -> int:
         if self.primary and 0 <= bp_idx < len(self.primary.selected_body):
-            self.primary.selected_body[bp_idx] = sm_idx
+            mdl = self.primary.mdl
+            _, shared_base = mdl.linked_siblings(bp_idx)
+            if sync_linked:
+                bv, sel = mdl.set_bodygroup_value(self.primary.body_value, bp_idx, sm_idx, sync_linked=True)
+                self.primary.body_value = bv
+                self.primary.selected_body = sel
+            elif not shared_base:
+                bv, sel = mdl.set_bodygroup_value(self.primary.body_value, bp_idx, sm_idx, sync_linked=False)
+                self.primary.body_value = bv
+                self.primary.selected_body = sel
+            else:
+                # Explicit unlinked preview override for a shared-base part (UI inspection only)
+                self.primary.selected_body[bp_idx] = max(0, min(int(sm_idx), len(mdl.bodyparts[bp_idx].submodels) - 1))
+                self.primary.body_value = mdl.encode_body_selection(self.primary.selected_body)
             self.primary.dirty_buffers = True
             self.update()
+            return self.primary.body_value
+        return 0
+
+    def set_body_value(self, body_value: int) -> list[int]:
+        """Set GoldSrc pev->body (Body Value) like Half-Life Asset Manager, updating all bodyparts."""
+        if self.primary:
+            bv = max(0, int(body_value))
+            self.primary.body_value = bv
+            self.primary.selected_body = self.primary.mdl.decode_body_value(bv)
+            self.primary.dirty_buffers = True
+            self.update()
+            return list(self.primary.selected_body)
+        return []
 
     def set_skin_family(self, skin_idx: int) -> None:
         if self.primary:
@@ -2504,7 +2534,10 @@ class GoldSrcGLViewport(QOpenGLWidget):
         ndc_x = (2.0 * mx / w) - 1.0
         ndc_y = 1.0 - (2.0 * my / h)
 
-        inv_vp = np.linalg.inv(self._last_proj @ self._last_view)
+        try:
+            inv_vp = np.linalg.inv(self._last_proj @ self._last_view)
+        except np.linalg.LinAlgError:
+            return None
         p_near = inv_vp @ np.array([ndc_x, ndc_y, -1.0, 1.0], dtype=np.float32)
         p_far = inv_vp @ np.array([ndc_x, ndc_y, 1.0, 1.0], dtype=np.float32)
         p_near = p_near[:3] / max(1e-6, p_near[3])
@@ -2612,8 +2645,43 @@ class GoldSrcGLViewport(QOpenGLWidget):
             self.repaint()
             qimg: QImage = self.grabFramebuffer().convertToFormat(QImage.Format.Format_RGBA8888)
             w, h = qimg.width(), qimg.height()
-            ptr = qimg.constBits()
-            arr = np.frombuffer(ptr, dtype=np.uint8, count=w * h * 4).reshape((h, w, 4)).copy()
+            ptr = qimg.constBits() if (not qimg.isNull() and w > 0 and h > 0) else None
+            if ptr is None:
+                # Headless/offscreen fallback when OpenGL framebuffer is unavailable
+                if self.primary is not None:
+                    from sparta_studio.core.v36_headless_render import render_mdl_headless_image
+                    fw, fh = max(128, self.width() or 512), max(128, self.height() or 512)
+                    rgb_im, _ = render_mdl_headless_image(
+                        self.primary.mdl,
+                        width=fw,
+                        height=fh,
+                        yaw_deg=math.degrees(self.cam_yaw),
+                        pitch_deg=math.degrees(self.cam_pitch),
+                        sequence=self.primary.selected_seq,
+                        frame=int(self.primary.anim_frame),
+                        body_selection=list(self.primary.selected_body),
+                        sync_linked_bodyparts=False,
+                        skin_family=self.primary.selected_skin,
+                        bg_hex="#01fe02" if transparent_bg else None,
+                        hud_label=False,
+                    )
+                    rgba_im = rgb_im.convert("RGBA")
+                    if transparent_bg:
+                        arr_fb = np.asarray(rgba_im, dtype=np.uint8).copy()
+                        rh = arr_fb.shape[0]
+                        grad = np.linspace(1.12, 0.84, rh, dtype=np.float32)[:, None]
+                        bg_row = np.clip(np.array([[1.0, 254.0, 2.0]], dtype=np.float32) * grad, 0.0, 255.0).astype(np.int16)
+                        diff = np.abs(arr_fb[:, :, :3].astype(np.int16) - bg_row[:, None, :]).max(axis=2)
+                        arr_fb[diff <= 6, 3] = 0
+                        return Image.fromarray(arr_fb, mode="RGBA")
+                    return rgba_im
+                return Image.new("RGBA", (max(1, self.width()), max(1, self.height())), (0, 0, 0, 0))
+            bpl = qimg.bytesPerLine()
+            if bpl == w * 4:
+                arr = np.frombuffer(ptr, dtype=np.uint8, count=w * h * 4).reshape((h, w, 4)).copy()
+            else:
+                raw = np.frombuffer(ptr, dtype=np.uint8, count=bpl * h).reshape((h, bpl))
+                arr = raw[:, : w * 4].reshape((h, w, 4)).copy()
             return Image.fromarray(arr, mode="RGBA")
         finally:
             self.bg_color = old_bg

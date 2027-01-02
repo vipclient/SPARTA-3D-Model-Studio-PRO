@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import json
 import re
+import ssl
+import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -19,6 +21,69 @@ GITHUB_REPO = "vipclient/SPARTA-3D-Model-Studio-PRO"
 PRESET_FORMAT_VERSION = 1
 
 
+def _build_tls_contexts() -> list[ssl.SSLContext]:
+    """Build strict TLS verification contexts resilient against OpenSSL 1.1.1 + legacy Windows CA stores.
+
+    On Windows 7/10, OpenSSL 1.1.1w (Python 3.8) using only the Windows CA store can fail on
+    Let's Encrypt / Sectigo chains with `certificate has expired (_ssl.c:1149)` due to stale
+    cross-signed roots (e.g. DST Root CA X3). Preferring Mozilla's fresh `certifi` bundle with
+    VERIFY_X509_TRUSTED_FIRST fixes this while keeping full certificate verification, and falling
+    back to the OS trust store preserves custom corporate/proxy root CAs.
+    """
+    trusted_first = getattr(ssl, "VERIFY_X509_TRUSTED_FIRST", 0)
+    contexts: list[ssl.SSLContext] = []
+    try:
+        import certifi
+
+        cafile = certifi.where()
+        if cafile and Path(cafile).is_file():
+            ctx_certifi = ssl.create_default_context(cafile=cafile)
+            ctx_certifi.verify_flags |= trusted_first
+            contexts.append(ctx_certifi)
+    except Exception:
+        pass
+
+    ctx_sys = ssl.create_default_context()
+    ctx_sys.verify_flags |= trusted_first
+    contexts.append(ctx_sys)
+    return contexts
+
+
+def urlopen_tls(req: urllib.request.Request | str, timeout: float = 6.0):
+    """Open an HTTP/HTTPS URL using strict TLS verification (certifi first, then OS CA store).
+
+    Rejects non-HTTP(S) schemes and installs an HTTPSHandler on the opener so HTTP -> HTTPS
+    redirects also use the strict certifi/VERIFY_X509_TRUSTED_FIRST context.
+    """
+    url_str = req.full_url if isinstance(req, urllib.request.Request) else str(req)
+    if not url_str.lower().startswith(("http://", "https://")):
+        raise ValueError(f"Неподдерживаемая схема URL (разрешены только http/https): {url_str}")
+
+    last_ssl_err: Exception | None = None
+    for ctx in _build_tls_contexts():
+        opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=ctx))
+        try:
+            return opener.open(req, timeout=timeout)
+        except urllib.error.URLError as ue:
+            if isinstance(ue.reason, ssl.SSLError):
+                last_ssl_err = ue
+                continue
+            raise
+        except ssl.SSLError as se:
+            last_ssl_err = se
+            continue
+    assert last_ssl_err is not None
+    raise last_ssl_err
+
+
+def _safe_github_release_url(url: str, repo: str = GITHUB_REPO) -> str:
+    fallback = f"https://github.com/{repo}/releases"
+    s = str(url or "").strip()
+    if s.startswith(f"https://github.com/{repo}/"):
+        return s
+    return fallback
+
+
 def _parse_semver(tag: str) -> tuple[int, int, int]:
     nums = [int(x) for x in re.findall(r"\d+", tag or "0.0.0")[:3]]
     while len(nums) < 3:
@@ -26,10 +91,62 @@ def _parse_semver(tag: str) -> tuple[int, int, int]:
     return (nums[0], nums[1], nums[2])
 
 
+def _format_published_at(raw_iso: str) -> str:
+    s = str(raw_iso or "").strip()
+    if not s:
+        return ""
+    m = re.match(r"^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})", s)
+    if m:
+        return f"{m.group(1)} {m.group(2)} UTC"
+    return s
+
+
+def _fallback_check_release_via_web_redirect(
+    repo: str,
+    current_version: str,
+    timeout_sec: float,
+) -> dict[str, Any] | None:
+    """Fallback when GitHub REST API hits unauthenticated HTTP 403 rate-limit (shared IP/VPN).
+
+    Follows https://github.com/<repo>/releases/latest redirect to .../releases/tag/<tag>.
+    """
+    web_url = f"https://github.com/{repo}/releases/latest"
+    req = urllib.request.Request(
+        web_url,
+        method="HEAD",
+        headers={"User-Agent": f"SPARTA-3D-Model-Studio-PRO/{current_version}"},
+    )
+    try:
+        with urlopen_tls(req, timeout=timeout_sec) as resp:
+            final_url = str(resp.geturl() or "")
+        m = re.search(r"/releases/tag/([^/?#]+)", final_url)
+        if not m:
+            return None
+        tag = m.group(1).strip()
+        cur_t = _parse_semver(current_version)
+        rem_t = _parse_semver(tag)
+        note = "Получено через веб-редирект GitHub (лимит REST API временно исчерпан для вашего IP — полный список изменений доступен по кнопке «Открыть страницу релизов GitHub»)."
+        return {
+            "ok": True,
+            "source": "github_web_redirect",
+            "current_version": current_version,
+            "latest_tag": tag,
+            "has_update": rem_t > cur_t,
+            "title": f"SPARTA 3D Model Studio PRO {tag}",
+            "published_at": "",
+            "html_url": _safe_github_release_url(final_url, repo),
+            "body": note,
+            "notes": note,
+            "assets": [],
+        }
+    except Exception:
+        return None
+
+
 def check_github_latest_release(
     repo: str = GITHUB_REPO,
     current_version: str = APP_VERSION,
-    timeout_sec: float = 6.0,
+    timeout_sec: float = 8.0,
 ) -> dict[str, Any]:
     """Query GitHub public Releases API to check whether a newer SPARTA Studio version is available."""
     url = f"https://api.github.com/repos/{repo}/releases/latest"
@@ -41,33 +158,62 @@ def check_github_latest_release(
         },
     )
     try:
-        with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
-            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+        with urlopen_tls(req, timeout=timeout_sec) as resp:
+            raw_bytes = resp.read(2 * 1024 * 1024)  # hard 2 MB safety cap
+            data = json.loads(raw_bytes.decode("utf-8", errors="replace"))
         tag = str(data.get("tag_name") or "").strip()
         cur_t = _parse_semver(current_version)
         rem_t = _parse_semver(tag)
         has_update = rem_t > cur_t
         assets = [
-            {"name": a.get("name", ""), "size_mb": round(int(a.get("size", 0)) / (1024 * 1024), 2), "url": a.get("browser_download_url", "")}
+            {
+                "name": str(a.get("name") or ""),
+                "size_mb": round(int(a.get("size", 0)) / (1024 * 1024), 2),
+                "url": _safe_github_release_url(str(a.get("browser_download_url") or ""), repo),
+            }
             for a in (data.get("assets") or [])
         ]
+        body_text = str(data.get("body") or "")[:8000]
+        pub_at = _format_published_at(str(data.get("published_at") or data.get("created_at") or ""))
         return {
             "ok": True,
+            "source": "github_api",
             "current_version": current_version,
             "latest_tag": tag,
             "has_update": has_update,
             "title": str(data.get("name") or tag),
-            "html_url": str(data.get("html_url") or f"https://github.com/{repo}/releases/latest"),
-            "notes": str(data.get("body") or "")[:3000],
+            "published_at": pub_at,
+            "html_url": _safe_github_release_url(str(data.get("html_url") or ""), repo),
+            "body": body_text,
+            "notes": body_text[:3000],
             "assets": assets,
         }
-    except Exception as ex:
+    except urllib.error.HTTPError as he:
+        if he.code in (403, 429):
+            fb = _fallback_check_release_via_web_redirect(repo, current_version, timeout_sec)
+            if fb is not None:
+                return fb
+        err_msg = f"HTTP {he.code}: {he.reason}"
+        if he.code in (403, 429):
+            err_msg += " (превышен часовой лимит GitHub API для вашего IP — откройте страницу релизов в браузере)"
         return {
             "ok": False,
             "current_version": current_version,
             "latest_tag": "",
             "has_update": False,
-            "error": str(ex),
+            "error": err_msg,
+            "html_url": f"https://github.com/{repo}/releases",
+        }
+    except Exception as ex:
+        err_msg = str(ex)
+        if "CERTIFICATE_VERIFY_FAILED" in err_msg or "certificate has expired" in err_msg.lower():
+            err_msg += " (Проверьте системную дату/время ПК и HTTPS-прокси/антивирус)"
+        return {
+            "ok": False,
+            "current_version": current_version,
+            "latest_tag": "",
+            "has_update": False,
+            "error": err_msg,
             "html_url": f"https://github.com/{repo}/releases",
         }
 

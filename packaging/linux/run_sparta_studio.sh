@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
-DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_PATH="$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "${BASH_SOURCE[0]}")"
+DIR="$(dirname "$SCRIPT_PATH")"
 cd "$DIR"
 
 # Ensure bundled native Linux mdldec binaries are executable

@@ -195,6 +195,7 @@ class Remote:
         if not self._no_exec:
             try:
                 _in, out, _err = self._ssh.exec_command("sha256sum -- " + shlex.quote(path), timeout=60)
+                out.channel.settimeout(60)
                 text = out.read().decode("ascii", "replace").strip().lstrip("\\")
                 if out.channel.recv_exit_status() == 0 and re.match(r"[0-9a-f]{64}\b", text):
                     return text[:64]
@@ -453,15 +454,16 @@ def execute_plan(
                 raise DeployError(f"{it['rel']}: проверка после замены не прошла.")
     except BaseException as exc:
         try:
-            back = _restore(remote, folder, journal)
-            _cleanup(remote, uploaded, [])
+            back = _restore(remote, folder, journal, force_restore_mismatch=True)
+            _cleanup(remote, uploaded + [i["remote"] + TMP_OLD for i in items], [])
         except Exception:       # noqa: BLE001  the link is down: the journal stays for a later undo
             raise DeployError(
                 f"Связь пропала во время замены файлов: {exc}\nЧасть файлов уже новая. Откройте «Прошлые отправки» и нажмите «Откатить»."
             ) from exc
-        journal["state"] = "failed"
+        journal["state"] = "partial" if back["conflicts"] else "failed"
         _save_journal(folder, journal)
-        raise DeployError(f"Замена не удалась: {exc}\nПрежние файлы возвращены ({back['restored'] + back['removed']}).") from exc
+        extra = f" Конфликтов: {len(back['conflicts'])} — можно повторить откат." if back["conflicts"] else ""
+        raise DeployError(f"Замена не удалась: {exc}\nПрежние файлы возвращены ({back['restored'] + back['removed']}).{extra}") from exc
     journal["state"] = "done"
     _save_journal(folder, journal)
     return {"folder": str(folder), "uploaded": len(items), "new": sum(i["status"] == "new" for i in items),
@@ -483,18 +485,28 @@ def _cleanup(remote: Remote, temps: list[str], dirs: list[str]) -> bool:
     return ok
 
 
-def _restore(remote: Remote, folder: Path, journal: dict[str, Any], progress_cb: Progress | None = None) -> dict[str, Any]:
+def _restore(
+    remote: Remote,
+    folder: Path,
+    journal: dict[str, Any],
+    progress_cb: Progress | None = None,
+    *,
+    force_restore_mismatch: bool = False,
+    cancel_event=None,
+) -> dict[str, Any]:
     """Return every file that still is what we uploaded; a file changed by somebody later is left alone."""
     out: dict[str, Any] = {"restored": 0, "removed": 0, "kept": 0, "conflicts": []}
     items = journal["items"]
     for i, it in enumerate(items):
+        if cancel_event is not None and cancel_event.is_set():
+            raise DeployCancelled("Откат остановлен пользователем.")
         if progress_cb is not None:
             progress_cb(i, len(items), it["rel"])
         st = remote.stat(it["remote"])
         now = remote.sha(it["remote"]) if st is not None else ""
         if now == it["old_sha"]:
             out["kept"] += 1            # the swap never reached this file
-        elif now == "" and it["backup"] or now == it["sha"]:
+        elif now == "" and it["backup"] or now == it["sha"] or force_restore_mismatch:
             if it["backup"]:
                 data = (folder / it["backup"]).read_bytes()
                 if _sha(data) != it["old_sha"]:
@@ -513,7 +525,7 @@ def _restore(remote: Remote, folder: Path, journal: dict[str, Any], progress_cb:
                 out["removed"] += 1
         else:
             out["conflicts"].append(it["remote"])
-    _cleanup(remote, [i["remote"] + TMP_NEW for i in items], journal.get("new_dirs", []))
+    _cleanup(remote, [i["remote"] + TMP_NEW for i in items] + [i["remote"] + TMP_OLD for i in items], journal.get("new_dirs", []))
     return out
 
 
@@ -525,7 +537,7 @@ def rollback(remote: Remote, history_folder: str | Path, progress_cb: Progress |
         raise DeployError(f"Эта отправка была на другой сервер: {journal['target']['host']}.")
     if journal["state"] not in ("done", "swapping", "partial"):
         raise DeployError("Откатывать нечего: эта отправка не меняла файлы сервера или уже отменена.")
-    res = _restore(remote, folder, journal, progress_cb)
+    res = _restore(remote, folder, journal, progress_cb, cancel_event=cancel_event)
     journal["state"] = "partial" if res["conflicts"] else "rolled_back"
     _save_journal(folder, journal)
     return res

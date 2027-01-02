@@ -1,4 +1,4 @@
-# Полное руководство пользователя — SPARTA 3D Model Studio PRO v3.9.0
+# Полное руководство пользователя — SPARTA 3D Model Studio PRO v3.9.1
 
 **Автор:** SPARTA · **Проект:** [CS-SPARTA.COM](https://cs-sparta.com)  
 **Платформы:** Windows 7 SP1 / 8 / 8.1 / 10 / 11 (x64) и Linux (`x86_64`; `arm64` — экспериментально, на реальном железе не проверялось)  

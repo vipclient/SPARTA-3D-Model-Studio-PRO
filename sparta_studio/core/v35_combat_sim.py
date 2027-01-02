@@ -191,7 +191,7 @@ def stage_model_for_cs16_test(
         raise FileNotFoundError("Не найден hl.exe (Steam CS 1.6). Укажите путь к hl.exe вручную.")
 
     hl_dir = hl_exe.parent
-    addon_root = hl_dir / "cstrike_addon"
+    addon_root = (hl_dir / "cstrike_addon").resolve()
 
     # Auto-infer destination path inside cstrike_addon/models/
     rel = (replace_rel_path or "").strip().replace("\\", "/").lstrip("/")
@@ -203,7 +203,13 @@ def stage_model_for_cs16_test(
             # Default player test slot: CT sas.mdl
             rel = "models/player/sas/sas.mdl"
 
-    dst_p = addon_root / rel
+    parts = [seg for seg in rel.split("/") if seg]
+    if not parts or any(seg in (".", "..") or ":" in seg for seg in parts):
+        raise ValueError(f"Небезопасный путь внутри cstrike_addon: {rel}")
+    rel = "/".join(parts)
+    dst_p = (addon_root / rel).resolve()
+    if addon_root not in dst_p.parents:
+        raise ValueError(f"Путь выходит за пределы песочницы cstrike_addon: {rel}")
     dst_p.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(src_p, dst_p)
 
@@ -251,7 +257,7 @@ def cleanup_cs16_test_sandbox(cs16_exe_path: str | Path | None = None) -> dict[s
     hl_exe = Path(cs16_exe_path).resolve() if cs16_exe_path else (Path(tools["cs16_exe"]) if tools.get("cs16_exe") else None)
     if hl_exe is None or not hl_exe.is_file():
         return {"ok": False, "removed": 0}
-    addon_root = hl_exe.parent / "cstrike_addon"
+    addon_root = (hl_exe.parent / "cstrike_addon").resolve()
     man_p = addon_root / ".sparta_test_manifest.json"
     if not man_p.is_file():
         return {"ok": True, "removed": 0}
@@ -259,8 +265,12 @@ def cleanup_cs16_test_sandbox(cs16_exe_path: str | Path | None = None) -> dict[s
     try:
         items = json.loads(man_p.read_text(encoding="utf-8"))
         for rel in items:
-            fp = addon_root / rel
-            if fp.is_file():
+            raw = str(rel or "").replace("\\", "/").lstrip("/")
+            parts = [seg for seg in raw.split("/") if seg]
+            if not parts or any(seg in (".", "..") or ":" in seg for seg in parts):
+                continue
+            fp = (addon_root / "/".join(parts)).resolve()
+            if addon_root in fp.parents and fp.is_file():
                 fp.unlink()
                 removed += 1
         man_p.unlink(missing_ok=True)

@@ -28,7 +28,7 @@ BIN_STAGE = PKG_DIR / "_staged_bin"
 CRT_STAGE = PKG_DIR / "_staged_crt"
 ICON_PATH = PKG_DIR / "sparta_studio.ico"
 ICON_PNG_PATH = PKG_DIR / "sparta_studio.png"
-VERSION = "3.9.0"
+VERSION = "3.9.1"
 
 # Prefer Python 3.8 Win7+ venv if available; fall back to current interpreter
 WIN7_PY = ROOT / ".venv_win7" / "Scripts" / "python.exe"
@@ -339,6 +339,8 @@ def build_main_exe(crt_dlls: list[Path]) -> Path:
         "--hidden-import", "sparta_studio.ui.v39_bsp_csg_dialog",
         "--hidden-import", "scipy.spatial",
         "--hidden-import", "scipy.spatial._ckdtree",
+        "--hidden-import", "certifi",
+        "--collect-data", "certifi",
         "--hidden-import", "paramiko",
         "--hidden-import", "cryptography",
         "--hidden-import", "bcrypt",
@@ -454,6 +456,8 @@ def build_telegram_onefile_zip(crt_dlls: list[Path]) -> Path:
         "--hidden-import", "sparta_studio.ui.v39_bsp_csg_dialog",
         "--hidden-import", "scipy.spatial",
         "--hidden-import", "scipy.spatial._ckdtree",
+        "--hidden-import", "certifi",
+        "--collect-data", "certifi",
         "--hidden-import", "paramiko",
         "--hidden-import", "cryptography",
         "--hidden-import", "bcrypt",
@@ -705,6 +709,10 @@ def main() -> None:
         "SPARTA_3D_Model_Studio_PRO_v3.8.0_Setup_Win7-11_x64.exe",
         "SPARTA_3D_Model_Studio_PRO_v3.8.0_Linux.tar.gz",
         "SPARTA_3D_Model_Studio_PRO_v3.8.0_Win7-11.zip",
+        "SPARTA_3D_Model_Studio_PRO_v3.9.0_Portable_Win7-11_x64.zip",
+        "SPARTA_3D_Model_Studio_PRO_v3.9.0_Setup_Win7-11_x64.exe",
+        "SPARTA_3D_Model_Studio_PRO_v3.9.0_Linux.tar.gz",
+        "SPARTA_3D_Model_Studio_PRO_v3.9.0_Win7-11.zip",
     ):
         old_p = RELEASE_DIR / old_name
         if old_p.exists():

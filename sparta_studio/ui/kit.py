@@ -310,13 +310,26 @@ class StudioDialog(QtWidgets.QDialog):
         super().showEvent(event)
 
     def exec(self) -> int:
-        """Run modally, then free the window: hidden dialogs used to pile up under the main window."""
+        """Run modally, then free the window: wait for ALL running QThreads (direct or in containers) before deleteLater."""
         try:
             return super().exec() if hasattr(QtWidgets.QDialog, "exec") else super().exec_()
         finally:
-            busy = [w for w in self.__dict__.values() if isinstance(w, QtCore.QThread) and w.isRunning()]
+            busy: list[QtCore.QThread] = []
+            for v in self.__dict__.values():
+                if isinstance(v, QtCore.QThread) and v.isRunning():
+                    busy.append(v)
+                elif isinstance(v, (list, tuple, set)):
+                    for item in v:
+                        if isinstance(item, QtCore.QThread) and item.isRunning():
+                            busy.append(item)
             if busy:
-                busy[0].finished.connect(self.deleteLater)
+                remaining = {"n": len(busy)}
+                def _on_one_done() -> None:
+                    remaining["n"] -= 1
+                    if remaining["n"] <= 0:
+                        self.deleteLater()
+                for th in busy:
+                    th.finished.connect(_on_one_done)
             else:
                 self.deleteLater()
 

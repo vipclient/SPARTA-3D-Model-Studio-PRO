@@ -156,7 +156,7 @@ def inspect_mdl_pack(mdl: MdlModel) -> dict[str, Any]:
             is_blank = (sm.numtris == 0) or (sm.name.strip().lower() == "blank" and sm.numverts == 0)
             subs_out.append({
                 "index": sm.index,
-                "body_value": sm.index * max(1, bp.base),
+                "body_value": sm.index * mdl.effective_bodypart_base(bp.index),
                 "name": sm.name or (f"skin_{sm.index}" if not is_blank else "blank"),
                 "is_blank": is_blank,
                 "tris": sm.numtris,
@@ -168,7 +168,7 @@ def inspect_mdl_pack(mdl: MdlModel) -> dict[str, Any]:
         bp_list.append({
             "index": bp.index,
             "name": bp.name,
-            "base": max(1, bp.base),
+            "base": mdl.effective_bodypart_base(bp.index),
             "submodels": subs_out,
         })
 
@@ -1088,7 +1088,30 @@ def build_pack_edit_mdl(
     bp_table_off = _align4(buf)
     buf.extend(b"\x00" * (len(all_bp_subs) * 76))
 
-    bp_base_acc = 1
+    # Preserve shared-base GoldSrc bodypart groups (e.g. Trim0/Trim1/Trim2 all base=1)
+    if len(all_bp_subs) == len(pack.bodyparts) and all(
+        int(pack.bodyparts[i].base) >= 1 and len(all_bp_subs[i][1]) == len(pack.bodyparts[i].submodels)
+        for i in range(len(all_bp_subs))
+    ):
+        bp_bases = [int(bp.base) for bp in pack.bodyparts]
+    else:
+        bp_bases = []
+        acc = 1
+        seen_shared: dict[int, tuple[int, int]] = {}
+        for bpi, (_, subs) in enumerate(all_bp_subs):
+            n_cur = max(1, len(subs))
+            ob = int(pack.bodyparts[bpi].base) if bpi < len(pack.bodyparts) else 0
+            same_orig = [k for k, obp in enumerate(pack.bodyparts) if ob >= 1 and int(obp.base) == ob]
+            if len(same_orig) > 1:
+                if ob not in seen_shared:
+                    max_n = max(max(1, len(all_bp_subs[k][1])) for k in same_orig if k < len(all_bp_subs))
+                    seen_shared[ob] = (acc, max_n)
+                    acc *= max_n
+                bp_bases.append(seen_shared[ob][0])
+            else:
+                bp_bases.append(acc)
+                acc *= n_cur
+
     for bpi, (bp_name, subs) in enumerate(all_bp_subs):
         sm_table_off = _align4(buf)
         buf.extend(b"\x00" * (len(subs) * 112))
@@ -1098,10 +1121,9 @@ def build_pack_edit_mdl(
             bp_table_off + bpi * 76,
             _safe_cstr64(bp_name, fallback=f"body_{bpi}"),
             len(subs),
-            bp_base_acc,
+            bp_bases[bpi],
             sm_table_off,
         )
-        bp_base_acc *= max(1, len(subs))
 
         for smi, sub in enumerate(subs):
             sm_at = sm_table_off + smi * 112

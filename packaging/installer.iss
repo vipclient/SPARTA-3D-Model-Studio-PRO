@@ -1,12 +1,12 @@
 [Setup]
 AppName=SPARTA 3D Model Studio PRO
-AppVersion=3.9.0
+AppVersion=3.9.1
 AppPublisher=SPARTA (CS-SPARTA.COM)
 MinVersion=6.1sp1
 DefaultDirName={autopf}\SPARTA 3D Model Studio PRO
 DefaultGroupName=SPARTA 3D Model Studio PRO
 OutputDir=..\release
-OutputBaseFilename=SPARTA_3D_Model_Studio_PRO_v3.9.0_InnoSetup_Win7-11_x64
+OutputBaseFilename=SPARTA_3D_Model_Studio_PRO_v3.9.1_InnoSetup_Win7-11_x64
 SetupIconFile=sparta_studio.ico
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible

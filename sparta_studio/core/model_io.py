@@ -76,14 +76,15 @@ def quantize_pil_to_goldsrc_bmp(
 
 def _convert_fbx_via_blender(fbx_path: Path, out_glb: Path) -> bool:
     """Convert binary FBX to GLB using installed Blender headlessly if available."""
+    import json as _json
     blender = discover_tools().get("blender")
     if not blender or not Path(blender).is_file():
         return False
     script = (
-        "import bpy, sys\n"
+        "import bpy\n"
         "bpy.ops.wm.read_factory_settings(use_empty=True)\n"
-        f"bpy.ops.import_scene.fbx(filepath=r'''{fbx_path}''')\n"
-        f"bpy.ops.export_scene.gltf(filepath=r'''{out_glb}''', export_format='GLB')\n"
+        f"bpy.ops.import_scene.fbx(filepath={_json.dumps(str(fbx_path))})\n"
+        f"bpy.ops.export_scene.gltf(filepath={_json.dumps(str(out_glb))}, export_format='GLB')\n"
     )
     creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     proc = subprocess.run(
@@ -192,20 +193,39 @@ def import_any_format_to_mdl(
     # Direct SMD compile
     if det.kind == "smd":
         smd = parse_smd(src)
+        tex_dir_res = tex_dir.resolve()
+        src_parent_res = src.parent.resolve()
+        src_tex_res = (src.parent / "textures").resolve()
+        # Sanitize SMD material names to safe basenames preventing ../../ traversal
+        mat_remap: dict[str, str] = {}
+        for t in smd.triangles:
+            raw_m = str(t.material or "").strip()
+            if raw_m not in mat_remap:
+                bn = Path(raw_m.replace("\\", "/")).name
+                bn = "".join(ch if (ch.isascii() and (ch.isalnum() or ch in "._-")) else "_" for ch in bn).strip(".")
+                if not bn:
+                    bn = "texture.bmp"
+                if not bn.lower().endswith(".bmp"):
+                    bn = f"{Path(bn).stem}.bmp"
+                mat_remap[raw_m] = bn
+            t.material = mat_remap[raw_m]
         smd_copy = work / "reference.smd"
         write_smd(smd_copy, smd)
         # Ensure all referenced BMP materials exist (create clean default texture if missing)
         mats = sorted({t.material for t in smd.triangles})
         for mat in mats:
-            cand = src.parent / mat
-            cand_t = src.parent / "textures" / mat
-            if cand.is_file():
-                shutil.copy2(cand, tex_dir / mat)
-            elif cand_t.is_file():
-                shutil.copy2(cand_t, tex_dir / mat)
+            dst_mat = (tex_dir_res / mat).resolve()
+            if dst_mat.parent != tex_dir_res:
+                continue
+            cand = (src_parent_res / mat).resolve()
+            cand_t = (src_tex_res / mat).resolve()
+            if cand.parent == src_parent_res and cand.is_file():
+                shutil.copy2(cand, dst_mat)
+            elif cand_t.parent == src_tex_res and cand_t.is_file():
+                shutil.copy2(cand_t, dst_mat)
             else:
                 img = Image.new("RGB", (128, 128), (150, 155, 165))
-                quantize_pil_to_goldsrc_bmp(img, tex_dir / mat)
+                quantize_pil_to_goldsrc_bmp(img, dst_mat)
         idle_smd = SmdData(smd.nodes or [SmdNode(0, "root", -1)], smd.skeleton_lines, [])
         write_smd(work / "idle.smd", idle_smd)
         qc_path = work / f"{Path(out_name).stem}.qc"
@@ -402,11 +422,12 @@ def export_mdl_to_format(
         with tempfile.TemporaryDirectory(prefix="sparta_exp_fbx_") as td:
             tmp_glb = Path(td) / "export.glb"
             scene.export(str(tmp_glb))
+            import json as _json
             script = (
                 "import bpy\n"
                 "bpy.ops.wm.read_factory_settings(use_empty=True)\n"
-                f"bpy.ops.import_scene.gltf(filepath=r'''{tmp_glb}''')\n"
-                f"bpy.ops.export_scene.fbx(filepath=r'''{dst}''', embed_textures=True)\n"
+                f"bpy.ops.import_scene.gltf(filepath={_json.dumps(str(tmp_glb))})\n"
+                f"bpy.ops.export_scene.fbx(filepath={_json.dumps(str(dst))}, embed_textures=True)\n"
             )
             creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
             proc = subprocess.run([blender, "--background", "--python-expr", script], creationflags=creationflags)

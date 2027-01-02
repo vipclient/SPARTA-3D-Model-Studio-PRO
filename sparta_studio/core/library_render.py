@@ -361,15 +361,15 @@ def batch_render_submodels_and_skins(
 
     saved_files: list[str] = []
     cards: list[Image.Image] = []
+    orig_body_val = int(getattr(viewport.primary, "body_value", 0)) if viewport.primary else 0
     try:
         for idx, (sm_i, sk_i, label) in enumerate(combos):
-            if mdl.bodyparts:
-                viewport.set_body_submodel(bp_i, sm_i)
+            eff_bv = viewport.set_body_submodel(bp_i, sm_i) if mdl.bodyparts else 0
             viewport.set_skin_family(sk_i)
             raw = viewport.capture_rgba_pil(transparent_bg=(bg_mode != "solid"), hide_grid=True)
             safe_lbl = "".join(ch for ch in label if ch.isalnum() or ch in ("_", "-")).strip("_") or f"item_{idx:02d}"
             title = f"{mdl.path.stem} — {label}"
-            sub = f"pev_body = {sm_i}  |  pev_skin = {sk_i}"
+            sub = f"pev_body = {eff_bv}  |  pev_skin = {sk_i}"
             card = compose_catalog_card(
                 raw, title_text=title, subtitle_text=sub,
                 out_size=out_size, bg_mode=bg_mode, brand_text=brand_text,
@@ -379,8 +379,10 @@ def batch_render_submodels_and_skins(
             saved_files.append(str(dst))
             cards.append(card)
     finally:
+        if hasattr(viewport, "set_body_value"):
+            viewport.set_body_value(orig_body_val)
         for i_b, sm_v in enumerate(orig_body):
-            viewport.set_body_submodel(i_b, sm_v)
+            viewport.set_body_submodel(i_b, sm_v, sync_linked=False)
         viewport.set_skin_family(orig_skin)
         viewport.anim_playing = orig_playing
         viewport.update()

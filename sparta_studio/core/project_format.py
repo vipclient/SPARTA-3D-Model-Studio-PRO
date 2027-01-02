@@ -128,17 +128,30 @@ def load_project(proj_path: str | Path, extract_dir: str | Path) -> SpartaProjec
         shutil.rmtree(ext_dir, ignore_errors=True)
     ext_dir.mkdir(parents=True, exist_ok=True)
 
+    def _safe_under(base_dir: Path, rel_entry: str, *, allow_dir_root: bool = False) -> Path:
+        raw = str(rel_entry or "").replace("\\", "/")
+        if not raw or "\x00" in raw or raw.startswith("/"):
+            raise ValueError(f"Небезопасный путь в архиве проекта: {rel_entry}")
+        parts = [p for p in raw.split("/") if p]
+        if any(p == ".." or ":" in p for p in parts):
+            raise ValueError(f"Небезопасный путь в архиве проекта: {rel_entry}")
+        target = (base_dir / raw).resolve()
+        if allow_dir_root and target == base_dir:
+            return target
+        if base_dir not in target.parents:
+            raise ValueError(f"Небезопасный путь в архиве проекта: {rel_entry}")
+        return target
+
     with zipfile.ZipFile(src, "r") as zf:
         if "sparta_project.json" not in zf.namelist():
             raise ValueError("Файл не является корректным проектом SPARTA (.s3dproj).")
         manifest = json.loads(zf.read("sparta_project.json").decode("utf-8"))
 
-        # Safe extraction preventing Zip Slip path traversal
+        # Safe extraction preventing Zip Slip path traversal (directory-boundary checked)
         for member in zf.namelist():
-            target = (ext_dir / member).resolve()
-            if not str(target).startswith(str(ext_dir)):
-                raise ValueError(f"Небезопасный путь в архиве проекта: {member}")
-            if member.endswith("/"):
+            is_dir = member.endswith("/")
+            target = _safe_under(ext_dir, member, allow_dir_root=is_dir)
+            if is_dir:
                 target.mkdir(parents=True, exist_ok=True)
             else:
                 target.parent.mkdir(parents=True, exist_ok=True)
@@ -148,8 +161,10 @@ def load_project(proj_path: str | Path, extract_dir: str | Path) -> SpartaProjec
         for lm in manifest.get("paint_layers", []):
             img = None
             pf = lm.get("png_file")
-            if pf and (ext_dir / pf).is_file():
-                img = Image.open(ext_dir / pf).convert("RGBA")
+            if pf:
+                pf_path = _safe_under(ext_dir, str(pf))
+                if pf_path.is_file():
+                    img = Image.open(pf_path).convert("RGBA")
             layers.append(
                 PaintLayerData(
                     layer_id=lm["layer_id"],
@@ -164,8 +179,16 @@ def load_project(proj_path: str | Path, extract_dir: str | Path) -> SpartaProjec
 
     src_entry = manifest.get("source_mdl_entry")
     cur_entry = manifest.get("current_mdl_entry")
-    src_mdl = str(ext_dir / src_entry) if (src_entry and (ext_dir / src_entry).is_file()) else ""
-    cur_mdl = str(ext_dir / cur_entry) if (cur_entry and (ext_dir / cur_entry).is_file()) else src_mdl
+    src_mdl = ""
+    if src_entry:
+        sp = _safe_under(ext_dir, str(src_entry))
+        if sp.is_file():
+            src_mdl = str(sp)
+    cur_mdl = src_mdl
+    if cur_entry:
+        cp = _safe_under(ext_dir, str(cur_entry))
+        if cp.is_file():
+            cur_mdl = str(cp)
 
     return SpartaProject(
         project_path=src,

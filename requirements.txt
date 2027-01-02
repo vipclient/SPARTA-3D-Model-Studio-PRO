@@ -11,4 +11,5 @@ imageio>=2.35
 pycollada>=0.8
 networkx>=3.3
 lxml>=5.2
+certifi>=2024.0.0
 pyinstaller>=6.12

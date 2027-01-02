@@ -59,18 +59,22 @@ def _raw_models(buf) -> list[dict[str, Any]]:
 
 def _norm_users(buf, model_at: int, mesh: int) -> np.ndarray:
     """Pairs (vertex, normal) used by one mesh."""
+    n_buf = len(buf)
     at = _i(buf, _i(buf, model_at + 76) + mesh * 20 + 4)
     out = []
-    while True:
+    while 0 <= at and at + 2 <= n_buf:
         cmd = struct.unpack_from("<h", buf, at)[0]
         at += 2
         if cmd == 0:
             return np.concatenate(out).astype(np.int64) if out else np.zeros((0, 2), dtype=np.int64)
         n = abs(cmd)
-        out.append(np.frombuffer(bytes(buf[at : at + n * 8]), dtype="<i2").reshape(-1, 4)[:, :2])
+        if at + n * 8 > n_buf:
+            raise ValueError("Повреждены полигоны модели (выход за границы файла).")
+        out.append(np.frombuffer(bytes(buf[at : at + n * 8]), dtype="<u2").reshape(-1, 4)[:, :2])
         at += n * 8
         if len(out) > 200000:
             raise ValueError("Повреждены полигоны модели.")
+    return np.concatenate(out).astype(np.int64) if out else np.zeros((0, 2), dtype=np.int64)
 
 
 def _components(tris: np.ndarray, pos: np.ndarray) -> np.ndarray:
@@ -199,7 +203,7 @@ def apply_sway(
         src = ensure_self_contained(src0, tmp)
         mdl = parse_mdl(src)
         pieces = list_pieces(mdl)
-        if max(piece_ids) >= len(pieces):
+        if min(piece_ids) < 0 or max(piece_ids) >= len(pieces):
             raise ValueError("Список кусков устарел. Откройте окно заново.")
         chosen = [pieces[i] for i in sorted(set(piece_ids))]
         separate = kind == "wings" if separate is None else separate
@@ -230,7 +234,7 @@ def apply_sway(
             pts, vbs = [], []
             for f, vi in verts.items():
                 m = models[f]
-                vb = np.frombuffer(raw, dtype=np.uint8, count=m["nv"], offset=m["vinfo"]).astype(np.int64)[vi]
+                vb = np.clip(np.frombuffer(raw, dtype=np.uint8, count=m["nv"], offset=m["vinfo"]).astype(np.int64)[vi], 0, len(world) - 1)
                 loc = np.frombuffer(raw, dtype="<f4", count=m["nv"] * 3, offset=m["verts"]).reshape(-1, 3).astype(np.float64)[vi]
                 w = world[vb]
                 pts.append(np.einsum("nij,nj->ni", w[..., :3], loc) + w[..., 3])
@@ -266,15 +270,16 @@ def apply_sway(
             hinge /= max(np.linalg.norm(hinge), 1e-9)
             chains.append({"first": first, "root": root, "hinge": r_att.T @ hinge, "local": [r_att.T @ (joints[k] - (world[root, :, 3] if k == 0 else joints[k - 1])) for k in range(n)]})
             # 3. Rebind: near the attachment to its bone, further down to the chain. Shared points of a seam move together
+            stiff_clamped = max(0.0, min(0.95, float(cfg["stiff"])))
             for f, vi in verts.items():
                 m = models[f]
-                vb_all = np.frombuffer(raw, dtype=np.uint8, count=m["nv"], offset=m["vinfo"]).astype(np.int64)
+                vb_all = np.clip(np.frombuffer(raw, dtype=np.uint8, count=m["nv"], offset=m["vinfo"]).astype(np.int64), 0, len(world) - 1)
                 loc = np.frombuffer(raw, dtype="<f4", count=m["nv"] * 3, offset=m["verts"]).reshape(-1, 3).astype(np.float64)
                 p_all = np.einsum("nij,nj->ni", world[vb_all][..., :3], loc) + world[vb_all][..., 3]
                 d = p_all[vi] @ axis
                 lo = (allp @ axis).min()
                 place = (d - lo) / max((allp @ axis).max() - lo, 1e-9)
-                k = np.clip(np.floor((place - cfg["stiff"]) / (1.0 - cfg["stiff"]) * n + 1e-6), -1, n - 1).astype(int)
+                k = np.clip(np.floor((place - stiff_clamped) / (1.0 - stiff_clamped) * n + 1e-6), -1, n - 1).astype(int)
                 for v, kk in zip(vi, k):
                     org = world[root, :, 3] if kk < 0 else joints[kk]
                     buf[m["vinfo"] + int(v)] = root if kk < 0 else first + int(kk)
@@ -283,10 +288,10 @@ def apply_sway(
                 done: set[int] = set()
                 for p in sets[f]:
                     for v, nrm in _norm_users(buf, m_at[f], p["mesh"]).tolist():
-                        if v not in kv or nrm in done:
+                        if v not in kv or nrm in done or not (0 <= nrm < m["nn"]):
                             continue
                         done.add(nrm)
-                        nb = raw[m["ninfo"] + nrm]
+                        nb = min(int(raw[m["ninfo"] + nrm]), len(world) - 1)
                         vec = r_att.T @ (world[nb, :, :3] @ np.array(struct.unpack_from("<3f", raw, m["norms"] + nrm * 12)))
                         struct.pack_into("<3f", buf, m["norms"] + nrm * 12, *vec)
                         buf[m["ninfo"] + nrm] = root if kv[v] < 0 else first + kv[v]

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import math
+import re
 import struct
 from dataclasses import dataclass, field
 from functools import partial
@@ -272,6 +273,229 @@ class MdlModel:
                     return idx
         return skinref if 0 <= skinref < n_tex else 0
 
+    # ------------------------------------------------------------------
+    # Exact GoldSrc pev->body (Body Value) & Linked Bodypart Sync math
+    # ------------------------------------------------------------------
+
+    def effective_bodypart_base(self, bp_idx: int) -> int:
+        """Return GoldSrc mstudiobodyparts_t.base (falls back to cumulative product only if <= 0)."""
+        if not (0 <= bp_idx < len(self.bodyparts)):
+            return 1
+        raw_base = int(self.bodyparts[bp_idx].base)
+        if raw_base >= 1:
+            return raw_base
+        prod = 1
+        for k in range(bp_idx):
+            prod *= max(1, len(self.bodyparts[k].submodels))
+        return max(1, prod)
+
+    def max_body_value(self) -> int:
+        """Maximum non-wrapping GoldSrc Body Value (handles shared bases like Trim0/Trim1/Trim2 base=1)."""
+        base_max_n: dict[int, int] = {}
+        for i, bp in enumerate(self.bodyparts):
+            n = len(bp.submodels)
+            if n <= 1:
+                continue
+            base = self.effective_bodypart_base(i)
+            if n > base_max_n.get(base, 0):
+                base_max_n[base] = n
+        return sum((n - 1) * base for base, n in base_max_n.items())
+
+    def decode_body_value(self, body_value: int) -> list[int]:
+        """Exact GoldSrc R_StudioSetupModel(): submodel = (body_value // bp.base) % nummodels."""
+        bv = max(0, int(body_value))
+        sel: list[int] = []
+        for i, bp in enumerate(self.bodyparts):
+            n = len(bp.submodels)
+            if n <= 1:
+                sel.append(0)
+            else:
+                base = self.effective_bodypart_base(i)
+                sel.append((bv // base) % n)
+        return sel
+
+    def encode_body_selection(self, selected_body: list[int] | tuple[int, ...] | dict[Any, int]) -> int:
+        """Encode per-bodypart submodel indices into canonical GoldSrc Body Value (pev_body)."""
+        bv = 0
+        seen_bases: set[int] = set()
+        for i, bp in enumerate(self.bodyparts):
+            n = len(bp.submodels)
+            if n <= 1:
+                continue
+            base = self.effective_bodypart_base(i)
+            if base in seen_bases:
+                continue
+            seen_bases.add(base)
+            if isinstance(selected_body, dict):
+                sm = int(selected_body.get(i, selected_body.get(str(i), selected_body.get(bp.name, 0))))
+            elif isinstance(selected_body, (list, tuple)) and i < len(selected_body):
+                sm = int(selected_body[i])
+            else:
+                sm = 0
+            sm = max(0, min(sm, n - 1))
+            bv += sm * base
+        return bv
+
+    def find_linked_bodypart_groups(self) -> list[dict[str, Any]]:
+        """Detect linked multi-part bodygroups:
+        1) Shared GoldSrc base (e.g. Trim0/Trim1/Trim2 all having base=1 -> natively synced by pev_body).
+        2) Matching numbered prefix + equal submodel count (e.g. Trim0/Trim1/Trim2 with separate bases).
+        """
+        n_bp = len(self.bodyparts)
+        parent = list(range(n_bp))
+        reasons: dict[int, set[str]] = {}
+
+        def _find(x: int) -> int:
+            while parent[x] != x:
+                parent[x] = parent[parent[x]]
+                x = parent[x]
+            return x
+
+        def _union(a: int, b: int, why: str) -> None:
+            ra, rb = _find(a), _find(b)
+            if ra != rb:
+                if ra > rb:
+                    ra, rb = rb, ra
+                parent[rb] = ra
+            r = _find(a)
+            reasons.setdefault(r, set()).add(why)
+
+        # 1) Shared base among bodyparts with >1 submodels
+        by_base: dict[int, list[int]] = {}
+        for i, bp in enumerate(self.bodyparts):
+            if len(bp.submodels) > 1:
+                by_base.setdefault(self.effective_bodypart_base(i), []).append(i)
+        for idxs in by_base.values():
+            if len(idxs) >= 2:
+                for k in idxs[1:]:
+                    _union(idxs[0], k, "shared_base")
+
+        # 2) Numbered name prefix + equal submodel count (e.g. Trim0, Trim1, Trim2)
+        by_prefix: dict[tuple[str, int], list[int]] = {}
+        for i, bp in enumerate(self.bodyparts):
+            n = len(bp.submodels)
+            if n <= 1:
+                continue
+            m = re.match(r"^(.+?)[_\-\s]*(\d+)$", bp.name.strip())
+            if m:
+                stem = m.group(1).strip().lower()
+                if stem:
+                    by_prefix.setdefault((stem, n), []).append(i)
+        for idxs in by_prefix.values():
+            if len(idxs) >= 2:
+                for k in idxs[1:]:
+                    _union(idxs[0], k, "name_prefix")
+
+        comps: dict[int, list[int]] = {}
+        for i in range(n_bp):
+            if len(self.bodyparts[i].submodels) > 1:
+                comps.setdefault(_find(i), []).append(i)
+
+        groups: list[dict[str, Any]] = []
+        for root, idxs in sorted(comps.items()):
+            if len(idxs) < 2:
+                continue
+            idxs.sort()
+            rset = set()
+            for x in idxs:
+                rset.update(reasons.get(x, ()))
+            rset.update(reasons.get(root, ()))
+            bases = [self.effective_bodypart_base(x) for x in idxs]
+            names = [self.bodyparts[x].name for x in idxs]
+            shared_all = len(set(bases)) == 1
+            groups.append({
+                "indices": idxs,
+                "names": names,
+                "bases": bases,
+                "nummodels": max(len(self.bodyparts[x].submodels) for x in idxs),
+                "shared_base": shared_all,
+                "reasons": sorted(rset) if rset else ["shared_base"],
+            })
+        return groups
+
+    def linked_siblings(self, bp_idx: int) -> tuple[list[int], bool]:
+        """Return (sorted list of linked bodypart indices containing bp_idx, all_share_base)."""
+        for g in self.find_linked_bodypart_groups():
+            if bp_idx in g["indices"]:
+                return list(g["indices"]), bool(g["shared_base"])
+        return [bp_idx], True
+
+    def set_bodygroup_value(
+        self,
+        current_body_value: int,
+        bp_idx: int,
+        sm_idx: int,
+        *,
+        sync_linked: bool = True,
+    ) -> tuple[int, list[int]]:
+        """Exact GoldSrc CBaseAnimating::SetBodygroup() with optional linked-part sync.
+
+        Returns `(new_body_value, decoded_selected_body)`.
+        """
+        bv = max(0, int(current_body_value))
+        if not (0 <= bp_idx < len(self.bodyparts)):
+            return bv, self.decode_body_value(bv)
+
+        targets = [bp_idx]
+        if sync_linked:
+            sibs, _ = self.linked_siblings(bp_idx)
+            targets = sibs
+
+        updated_bases: set[int] = set()
+        for t_idx in targets:
+            bp = self.bodyparts[t_idx]
+            n = len(bp.submodels)
+            if n <= 1:
+                continue
+            base = self.effective_bodypart_base(t_idx)
+            if base in updated_bases:
+                continue
+            updated_bases.add(base)
+            clamped = max(0, min(int(sm_idx), n - 1))
+            cur = (bv // base) % n
+            bv = bv - (cur * base) + (clamped * base)
+
+        bv = max(0, bv)
+        return bv, self.decode_body_value(bv)
+
+    def enumerate_body_variants(self, max_items: int = 32) -> list[dict[str, Any]]:
+        """Return clean list of representative Body Values (synced variants first for linked multi-part models)."""
+        max_bv = self.max_body_value()
+        candidate_bvs: list[int] = []
+        groups = self.find_linked_bodypart_groups()
+        # If there is a linked non-shared group (e.g. Trim0/1/2 with base 1,3,9), put synced variants first
+        for g in groups:
+            if not g["shared_base"]:
+                for k in range(int(g["nummodels"])):
+                    bv, _ = self.set_bodygroup_value(0, g["indices"][0], k, sync_linked=True)
+                    if bv not in candidate_bvs:
+                        candidate_bvs.append(bv)
+        if max_bv <= max_items - 1:
+            for bv in range(max_bv + 1):
+                if bv not in candidate_bvs:
+                    candidate_bvs.append(bv)
+        else:
+            if 0 not in candidate_bvs:
+                candidate_bvs.insert(0, 0)
+            for bv in range(1, max_bv + 1):
+                if len(candidate_bvs) >= max_items:
+                    break
+                if bv not in candidate_bvs:
+                    candidate_bvs.append(bv)
+
+        out: list[dict[str, Any]] = []
+        for bv in candidate_bvs[:max_items]:
+            sel = self.decode_body_value(bv)
+            parts = []
+            tris = 0
+            for bp, sm_i in zip(self.bodyparts, sel):
+                if bp.submodels:
+                    sm = bp.submodels[sm_i]
+                    tris += sm.numtris
+                    parts.append({"bodypart": bp.name, "submodel_index": sm_i, "submodel_name": sm.name})
+            out.append({"body_value": bv, "active_triangles": tris, "parts": parts})
+        return out
+
 
 def _decode_anim_value(data: bytes, base_offset: int, frame: int) -> int:
     k = frame
@@ -399,7 +623,7 @@ def parse_mdl(path: str | Path, decode_animations: bool = True) -> MdlModel:
     if numtextures == 0 or textureindex <= 0:
         for suffix_char in ("T", "t", "_T", "_t"):
             cand = mdl_path.with_name(mdl_path.stem + suffix_char + mdl_path.suffix)
-            if cand.is_file() and cand.stat().st_size >= 244:
+            if cand.is_file() and 244 <= cand.stat().st_size <= _MAX_SAFE_FILE_BYTES:
                 raw_t = cand.read_bytes()
                 if raw_t[:4] == b"IDST" and struct.unpack_from("<i", raw_t, 4)[0] == 10:
                     (numtextures, textureindex, _td, numskinref, numskinfamilies, skinindex) = struct.unpack_from(
@@ -668,7 +892,7 @@ def parse_mdl(path: str | Path, decode_animations: bool = True) -> MdlModel:
             ext_p = mdl_path.with_name(f"{mdl_path.stem}{sg_i:02d}{mdl_path.suffix}")
             if not ext_p.is_file() and sg_name:
                 ext_p = mdl_path.parent / Path(sg_name).name
-            if ext_p.is_file():
+            if ext_p.is_file() and ext_p.stat().st_size <= _MAX_SAFE_FILE_BYTES:
                 blob = ext_p.read_bytes()
                 found_ext = True
             else:
@@ -701,11 +925,12 @@ def parse_mdl(path: str | Path, decode_animations: bool = True) -> MdlModel:
                     ev_opt = _cstr(data[ev_off + 12 : ev_off + 76])
                     events.append(MdlEvent(ev_f, ev_id, ev_t, ev_opt))
 
+        safe_nf = max(1, min(int(s_numframes), 10000))
         frames_arr = None
         if decode_animations:
             blob = seqgroup_blobs[s_seqgroup] if 0 <= s_seqgroup < len(seqgroup_blobs) else (data if s_seqgroup == 0 else None)
             if blob is not None:
-                frames_arr = partial(_decode_sequence_frames, blob, s_animindex, max(1, s_numframes), bones)
+                frames_arr = partial(_decode_sequence_frames, blob, s_animindex, safe_nf, bones)
             elif bones:
                 frames_arr = np.array([b.value for b in bones], dtype=np.float32)[None, :, :]
 
@@ -787,17 +1012,23 @@ def patch_mdl_binary(
             tex = mdl.textures[tex_idx]
             target = t_buf if (tex.source_is_t_mdl and t_buf is not None) else main_buf
             if "flags" in upd and upd["flags"] is not None:
+                if tex.header_offset < 0 or tex.header_offset + 68 > len(target):
+                    raise ValueError(f"Повреждён заголовок текстуры '{tex.name}' (header_offset={tex.header_offset}).")
                 struct.pack_into("<i", target, tex.header_offset + 64, int(upd["flags"]))
             pix_size = tex.width * tex.height
             if "indices" in upd and upd["indices"] is not None:
                 idx_b = upd["indices"]
                 if len(idx_b) != pix_size:
                     raise ValueError(f"Размер текстуры '{tex.name}' изменился — требуется перекомпиляция.")
+                if tex.data_offset < 0 or tex.data_offset + pix_size > len(target):
+                    raise ValueError(f"Повреждён диапазон пикселей текстуры '{tex.name}' (data_offset={tex.data_offset}).")
                 target[tex.data_offset : tex.data_offset + pix_size] = idx_b
             if "palette" in upd and upd["palette"] is not None:
                 pal_b = upd["palette"]
                 if len(pal_b) != 768:
                     raise ValueError("Палитра GoldSrc должна быть ровно 768 байт.")
+                if tex.data_offset < 0 or tex.data_offset + pix_size + 768 > len(target):
+                    raise ValueError(f"Повреждён диапазон палитры текстуры '{tex.name}' (data_offset={tex.data_offset}).")
                 target[tex.data_offset + pix_size : tex.data_offset + pix_size + 768] = pal_b
 
     if hitbox_updates:

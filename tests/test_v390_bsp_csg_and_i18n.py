@@ -39,9 +39,32 @@ from sparta_studio.mcp_server import handle_jsonrpc_message
 from sparta_studio.ui.catalog import BY_KEY, command_title, matches
 
 ROOT = Path(__file__).resolve().parent.parent
-DUST2 = Path(r"D:\30.07.21 backup public\kompil new\optimized\model_merge_work\leonidas\lab\server\cstrike\maps\de_dust2.bsp")
-INFERNO = Path(r"D:\30.07.21 backup public\kompil new\optimized\model_merge_work\leonidas\lab\server\cstrike\maps\de_inferno.bsp")
-MODELS_DIR = Path(r"D:\30.07.21 backup public\kompil new\optimized\model_merge_work\leonidas\lab\server\cstrike\models")
+
+
+def _resolve_cs16_fixtures() -> tuple[Path, Path, Path]:
+    from sparta_studio.app_info import discover_tools
+    tools = discover_tools()
+    env_cstrike = os.environ.get("SPARTA_TEST_CSTRIKE", "").strip()
+    candidates: list[Path] = []
+    if env_cstrike:
+        candidates.append(Path(env_cstrike))
+    if tools.get("cs16_models"):
+        candidates.append(Path(tools["cs16_models"]).parent)
+    candidates.extend([
+        Path(r"C:\Program Files (x86)\Steam\steamapps\common\Half-Life\cstrike"),
+        ROOT.parent / "model_merge_work" / "leonidas" / "lab" / "server" / "cstrike",
+    ])
+    for cs in candidates:
+        d2 = cs / "maps" / "de_dust2.bsp"
+        inf = cs / "maps" / "de_inferno.bsp"
+        md = cs / "models"
+        if d2.is_file() and inf.is_file() and md.is_dir():
+            return d2, inf, md
+    base = candidates[0] if candidates else ROOT
+    return base / "maps" / "de_dust2.bsp", base / "maps" / "de_inferno.bsp", base / "models"
+
+
+DUST2, INFERNO, MODELS_DIR = _resolve_cs16_fixtures()
 
 
 def test_packaging_cleanups() -> None:

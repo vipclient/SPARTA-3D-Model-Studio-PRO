@@ -1,5 +1,29 @@
 # Changelog — SPARTA 3D Model Studio PRO
 
+## [3.9.1] — 2027-01-02 (Body Value как в HLAM, синхронизация Trim0/1/2, фикс SSL-обновлений + полный аудит безопасности и стабильности)
+
+### Добавлено
+- **Общий GoldSrc `Body Value` (`pev_body`) и синхронизация связанных частей (`Trim0 / Trim1 / Trim2`):**
+  - В левой панели «Скины и сабмодели» добавлен спинбокс **`Body Value`** (`0 .. max`, двусторонне связанный с `Часть`/`Скин`, как в Half-Life Asset Manager) и автоматический флажок **`Синхр. (Trim0 / Trim1 / Trim2)`** для моделей с общим `bp.base` (например `base = 1`) и одноимённых связанных частей.
+  - В `mdl_v10.py` реализована точная математика движка `R_StudioSetupModel` / `SetBodygroup` (`effective_bodypart_base`, `max_body_value`, `decode_body_value`, `set_bodygroup_value`, `find_linked_bodypart_groups`, `enumerate_body_variants`).
+- **Поддержка `Body Value` в Headless 3D-рендере и MCP-сервере (`v36_headless_render.py`, `mcp_server.py`):**
+  - `mdl_inspect` возвращает `max_body_value`, `linked_bodypart_groups` и `body_variants`.
+  - `mdl_render` и `mdl_render_sheet` поддерживают `body_value` (`pev_body`), `body_selection` (по индексу или имени части), `sync_linked_bodyparts=true`, `skin_family`, новый режим сетки **`mode="body_variants"`** и сравнение двух `body_value` одной модели (`compare_body_value`).
+- **CLI-проверка обновлений `--check-update`** в `sparta_studio/main.py` для быстрой диагностики релизов GitHub.
+
+### Исправлено
+- **Проверка обновлений GitHub (`_ssl.c:1149` / пустой changelog / лимит API 403):**
+  - В сборки Windows и Linux вшит свежий Mozilla CA bundle `certifi` + флаг `VERIFY_X509_TRUSTED_FIRST` с `HTTPSHandler` на редиректах `http → https` и fallback на хранилище ОС (устраняет `[SSL: CERTIFICATE_VERIFY_FAILED] certificate has expired (_ssl.c:1149)` на Let's Encrypt).
+  - Исправлено отображение даты релиза (`published_at`) и полного списка изменений (`body`/`notes`) в окне обновлений.
+  - Добавлен автоматический fallback через веб-редирект `github.com/.../releases/latest` при часовом лимите GitHub REST API (`HTTP 403/429`), валидация URL перед `webbrowser.open()` и блокировка повторного клика.
+- **Сохранение общего `bp.base` в бинарных писателях `.mdl`:** `_write_assembled_mdl` (`v31_overlay_mesh.py`) и `build_pack_edit_mdl` (`v17_pack_editor.py`) больше не затирают общий `base` (модели с `Trim0/Trim1/Trim2 base=1` сохраняют корректный `pev_body` после QEM-оптимизации, вшивки слоёв и правок пака скинов).
+- **Безопасность и стабильность (полный аудит `C1–C7`, `H1–H10`, `M1–M6`, `L1–L2`):**
+  - Закрыты Zip-Slip / Path Traversal в `.s3dproj` (`project_format.py`), импорте SMD / Blender `--python-expr` (`model_io.py`), сущностях `.bsp` (`v34_bsp_advanced.py`), QC `$modelname` (`smd_qc.py`), песочнице CS 1.6 (`v35_combat_sim.py`), FastDL симлинках (`v35_fastdl_manager.py`) и Windows-установщике `setup_stub.py` (безопасный деинсталлятор по манифесту с `chcp 65001` и PowerShell `-EncodedCommand`).
+  - `merge_bsp_models` в `worldspawn` (`v39_bsp_csg.py`): исключено дублирование индексов `LUMP_FACES` между узлами (устранён риск бесконечного цикла `texturechain` в CS 1.6), сохранены копланарные грани, `compact_bsp_trees` переписан итеративно без лимита рекурсии, а `merge_external_bsp_model` компактифицирует деревья до валидации.
+  - QEM (`qem_attribute_engine.py`, `poly_optimizer.py`): исправлены локальные координаты многокостных стыковых вершин, скиннинг нормалей по `norm_bones`, мировой bind-pose для Hausdorff Distance и передача `bone_parents` во 2-й проход `auto_cs16`.
+  - Linux (`packaging/linux/`): исправлен запуск установленной команды `sparta-3d-studio` через `readlink -f`, кавычки `Exec=` в `.desktop`, исключение `.venv_linux` при установке и проверка `--runtime-tmpdir`.
+  - UI, OpenGL и i18n: устранён краш `capture_rgba_pil()` при пустом framebuffer (`gl_viewport.py`), добавлена остановка всех таймеров/воркеров в `closeEvent` и `StudioDialog.exec`, исправлено сохранение динамических заголовков/комбобоксов при живом переключении `RU | EN`, дописаны параметры `out_path` и др. в схемы MCP (`bsp_clipnodes_edit`), усилен откат SFTP (`v38_deploy.py`), bounds-check в `mdl_v10.py`, `v38_sway.py` и `mdl_binary_edit.py`.
+
 ## [3.9.0] — 2026-12-29 (BSP CSG Студия: клипноды, коллизии .mdl и склейка *N, живой RU | EN, 28 MCP-инструментов, HL1/HLDM/Hausdorff)
 
 ### Добавлено

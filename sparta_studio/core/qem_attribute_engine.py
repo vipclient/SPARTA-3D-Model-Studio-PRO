@@ -465,7 +465,7 @@ def decimate_submodel_attribute_qem(
             "tri_pos": tri_pos, "tri_norm": tri_norm, "tri_uv": tri_uv,
             "tri_bone": tri_bone, "tri_mat": tri_mat,
             "orig_local_pos": orig_local_pos, "orig_local_norm": orig_local_norm,
-            "before_tris": n_orig, "after_tris": n_t,
+            "before_tris": n_orig, "after_tris": n_orig,
             "before_verts": n_v, "after_verts": n_v,
             "max_geom_rel": 0.0, "rms_geom_rel": 0.0,
             "max_deviation": 0.0, "rms_deviation": 0.0,
@@ -480,6 +480,8 @@ def decimate_submodel_attribute_qem(
         bc = v_bone_counts[vi]
         if len(bc) > 1:
             v_multi_bone[vi] = True
+            # Local coords were captured in the first bone's frame; invalidate so packer transforms via inv_bmats[majority_bone]
+            v_loc_pos[vi] = None
         v_bone[vi] = max(bc.items(), key=lambda kv: kv[1])[0]
 
     v_tris: list[set[int]] = [set() for _ in range(n_v)]
@@ -1336,6 +1338,8 @@ def compute_hausdorff_distance_metrics(
     """Compute symmetric vertex-cloud Hausdorff max and RMS geometric deviation between original and decimated meshes."""
     a = np.asarray(orig_points, dtype=np.float64).reshape(-1, 3)
     b = np.asarray(opt_points, dtype=np.float64).reshape(-1, 3)
+    a = a[np.all(np.isfinite(a), axis=1)] if len(a) else a
+    b = b[np.all(np.isfinite(b), axis=1)] if len(b) else b
     if len(a) == 0 or len(b) == 0:
         return {"hausdorff_max_units": 0.0, "hausdorff_rms_units": 0.0, "hausdorff_pct_diag": 0.0}
     from scipy.spatial import cKDTree
@@ -1348,7 +1352,7 @@ def compute_hausdorff_distance_metrics(
     h_max = float(np.max(both))
     h_rms = float(np.sqrt(np.mean(both * both)))
     diag = float(np.linalg.norm(a.max(axis=0) - a.min(axis=0)))
-    pct = (h_max / max(1e-6, diag)) * 100.0
+    pct = (h_max / diag) * 100.0 if diag > 1e-6 else 0.0
     return {
         "hausdorff_max_units": round(h_max, 4),
         "hausdorff_rms_units": round(h_rms, 4),

@@ -11,7 +11,18 @@ set -euo pipefail
 #   ./build_linux_binary.sh --onefile                # Optional single ELF (run with TMPDIR="$HOME/.cache/sparta-tmp")
 #   ./build_linux_binary.sh --onefile --runtime-tmpdir /var/tmp
 
-DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_PATH="$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "${BASH_SOURCE[0]}")"
+SCRIPT_DIR="$(dirname "$SCRIPT_PATH")"
+if [ -d "$SCRIPT_DIR/sparta_studio" ]; then
+    DIR="$SCRIPT_DIR"
+    REQ_FILE="$DIR/requirements_linux.txt"
+elif [ -d "$SCRIPT_DIR/../../sparta_studio" ]; then
+    DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
+    REQ_FILE="$SCRIPT_DIR/requirements_linux.txt"
+else
+    echo "Ошибка: не найден каталог sparta_studio рядом со скриптом." >&2
+    exit 1
+fi
 cd "$DIR"
 
 MODE="--onedir"
@@ -32,6 +43,10 @@ while [ $# -gt 0 ]; do
                 exit 2
             fi
             RUNTIME_TMPDIR="$1"
+            if [[ "$RUNTIME_TMPDIR" != /* ]]; then
+                echo "Ошибка: --runtime-tmpdir должен быть абсолютным путём (начинаться с /)." >&2
+                exit 2
+            fi
             ;;
         -h|--help)
             echo "Использование: $0 [--onedir | --onefile [--runtime-tmpdir /abs/path]]"
@@ -64,7 +79,7 @@ esac
 if [ ! -d "$DIR/.venv_linux" ]; then
     python3 -m venv "$DIR/.venv_linux"
     "$DIR/.venv_linux/bin/pip" install --upgrade pip
-    "$DIR/.venv_linux/bin/pip" install -r "$DIR/requirements_linux.txt"
+    "$DIR/.venv_linux/bin/pip" install -r "$REQ_FILE"
 fi
 "$DIR/.venv_linux/bin/pip" install pyinstaller
 
@@ -75,6 +90,8 @@ PYI_ARGS=(
     --paths "$DIR"
     --collect-submodules sparta_studio
     --collect-submodules OpenGL.platform
+    --collect-data certifi
+    --hidden-import certifi
     --hidden-import OpenGL.arrays.numpymodule
     --hidden-import OpenGL.arrays.ctypesarrays
     --hidden-import OpenGL.arrays.lists

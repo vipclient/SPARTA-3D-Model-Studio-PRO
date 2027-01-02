@@ -167,21 +167,31 @@ def _stream_len(buf: bytes | bytearray, at: int, frames: int) -> int:
 
 def anim_block_end(buf: bytes | bytearray, animidx: int, bones: int, blends: int, frames: int) -> int:
     """End offset of one sequence's animation block (offset table + RLE streams)."""
+    n_buf = len(buf)
     end = animidx + bones * blends * 12
     for k in range(bones * blends):
         at = animidx + k * 12
+        if at < 0 or at + 12 > n_buf:
+            break
         for rel in struct.unpack_from("<6H", buf, at):
             if rel:
                 end = max(end, at + rel + _stream_len(buf, at + rel, frames))
-    return min(end, len(buf))
+    return min(end, n_buf)
 
 
 def _decode_stream(buf: bytes | bytearray, at: int, frames: int) -> list[int]:
     vals: list[int] = []
     pos = at
-    while len(vals) < frames and pos + 2 <= len(buf):
+    n_buf = len(buf)
+    while len(vals) < frames and 0 <= pos and pos + 2 <= n_buf:
         valid, total = buf[pos], buf[pos + 1]
         if total == 0:
+            break
+        if valid and pos + 2 + valid * 2 > n_buf:
+            avail = max(0, (n_buf - (pos + 2)) // 2)
+            run = list(struct.unpack_from(f"<{avail}h", buf, pos + 2)) if avail else [0]
+            vals.extend(run[:total])
+            vals.extend([run[-1]] * max(0, total - len(run)))
             break
         run = list(struct.unpack_from(f"<{valid}h", buf, pos + 2)) if valid else [0]
         vals.extend(run[:total])

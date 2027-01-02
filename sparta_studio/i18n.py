@@ -244,6 +244,13 @@ PHRASES_RU_TO_EN: dict[str, str] = {
     "Анимации": "Animations",
     "Размер": "File Size",
     "Сабмодели (Bodygroups)": "Submodels (Bodygroups)",
+    "Скины и сабмодели": "Skins & Submodels",
+    "Часть": "Bodypart",
+    "Скин": "Submodel",
+    "Цвет": "Skin",
+    "Синхр. связанные части": "Sync linked bodyparts",
+    "Общий GoldSrc Body Value (pev_body), как в Half-Life Asset Manager. Переключает все части модели синхронно.": "Global GoldSrc Body Value (pev_body), matching Half-Life Asset Manager. Switches all bodyparts synchronously.",
+    "Автоматически переключать связанные части модели (например Trim0 / Trim1 / Trim2) вместе, как в HLAM.": "Automatically switch linked bodyparts (e.g. Trim0 / Trim1 / Trim2) together, matching HLAM.",
     "Скины (Skin Families)": "Skins (Skin Families)",
     "Текстуры": "Textures",
     "Скелет и кости": "Skeleton & Bones",
@@ -373,6 +380,7 @@ def _ensure_catalog_phrases() -> None:
 
 # Word/phrase fallback pairs for untranslated dialog strings when switching to English
 _FALLBACK_PATTERNS: tuple[tuple[re.Pattern, str], ...] = (
+    (re.compile(r"\bСинхр\.\s*\("), "Sync ("),
     (re.compile(r"\bШаг (\d+) из (\d+)\b"), r"Step \1 of \2"),
     (re.compile(r"\bна экране\b"), "on screen"),
     (re.compile(r"\bполиг\."), "tris"),
@@ -450,18 +458,24 @@ def translate_text(text: str) -> str:
 # ---------------------------------------------------------------------------
 
 def _sync_prop_text(obj: Any, prop_key: str, getter, setter, escape_amp: bool = False) -> None:
+    last_key = f"{prop_key}_last"
     orig = obj.property(prop_key)
+    last_applied = obj.property(last_key)
     cur = getter()
-    if orig is None:
+    # If app dynamically updated text (e.g. opened a new model or updated metrics), refresh cached source!
+    if orig is None or (last_applied is not None and cur != str(last_applied)):
         if cur:
             obj.setProperty(prop_key, cur)
             orig = cur
         else:
+            obj.setProperty(prop_key, None)
+            obj.setProperty(last_key, None)
             return
     orig_s = str(orig)
     target = orig_s if _CURRENT_LANG == "ru" else translate_text(orig_s)
     if escape_amp and _CURRENT_LANG == "en" and "&" in target and "&&" not in target:
         target = target.replace("&", "&&")
+    obj.setProperty(last_key, target)
     if target != cur:
         setter(target)
 
@@ -528,19 +542,23 @@ def apply_language_to_widget(root: Any) -> None:
                 if tabs.tabText(i) != tgt:
                     tabs.setTabText(i, tgt)
 
-    # ComboBox items (non-editable dropdowns)
+    # ComboBox items (non-editable dropdowns; refresh cache whenever app repopulated items dynamically)
     for cb in root.findChildren(QtWidgets.QComboBox):
         if cb.isEditable() or cb.property("_i18n_skip"):
             continue
+        cur_items = [cb.itemText(i) for i in range(cb.count())]
         orig_items = cb.property("_i18n_ru_items")
-        if orig_items is None or len(orig_items) != cb.count():
-            orig_items = [cb.itemText(i) for i in range(cb.count())]
+        last_items = cb.property("_i18n_ru_items_last")
+        if orig_items is None or len(orig_items) != len(cur_items) or (last_items is not None and list(last_items) != cur_items):
+            orig_items = list(cur_items)
             cb.setProperty("_i18n_ru_items", orig_items)
+        new_applied: list[str] = []
         for i, orig_it in enumerate(orig_items):
-            if i < cb.count():
-                tgt = orig_it if _CURRENT_LANG == "ru" else translate_text(orig_it)
-                if cb.itemText(i) != tgt:
-                    cb.setItemText(i, tgt)
+            tgt = orig_it if _CURRENT_LANG == "ru" else translate_text(orig_it)
+            new_applied.append(tgt)
+            if i < cb.count() and cb.itemText(i) != tgt:
+                cb.setItemText(i, tgt)
+        cb.setProperty("_i18n_ru_items_last", new_applied)
 
     # Table headers
     for tbl in root.findChildren(QtWidgets.QTableWidget):

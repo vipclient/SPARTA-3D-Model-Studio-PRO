@@ -674,11 +674,23 @@ def scan_bsp_dependencies(
         if cs_root.is_dir() and cs_root not in roots:
             roots.append(cs_root)
 
+    def _safe_rel(rel_path: str) -> str | None:
+        raw = str(rel_path or "").strip().replace("\\", "/")
+        if not raw or "\x00" in raw or raw.startswith("/"):
+            return None
+        parts = [seg for seg in raw.split("/") if seg]
+        if not parts or any(seg in (".", "..") or ":" in seg for seg in parts):
+            return None
+        return "/".join(parts)
+
     def _locate(rel_path: str) -> Path | None:
-        rel_norm = rel_path.replace("\\", "/").lstrip("/")
+        rel_norm = _safe_rel(rel_path)
+        if not rel_norm:
+            return None
         for r in roots:
-            cand = r / rel_norm
-            if cand.is_file():
+            r_res = r.resolve()
+            cand = (r_res / rel_norm).resolve()
+            if r_res in cand.parents and cand.is_file():
                 return cand
         return None
 
@@ -686,9 +698,11 @@ def scan_bsp_dependencies(
     seen: set[str] = set()
 
     def _add(rel: str, kind: str, is_stock: bool = False) -> None:
-        rel_n = rel.replace("\\", "/").lstrip("/")
+        rel_n = _safe_rel(rel)
+        if not rel_n:
+            return
         key = rel_n.lower()
-        if not rel_n or key in seen:
+        if key in seen:
             return
         if is_stock and not include_stock_assets:
             return
@@ -802,8 +816,12 @@ def export_bsp_res_and_zip(
         zf.writestr(f"cstrike/maps/{p.stem}.res", res_bytes)
         packed += 2
         for it in scan["dependencies"]:
+            rel_zip = str(it.get("rel_path") or "").replace("\\", "/").lstrip("/")
+            parts = [seg for seg in rel_zip.split("/") if seg]
+            if not parts or any(seg in (".", "..") or ":" in seg for seg in parts):
+                continue
             if it["found"] and it["disk_path"] and Path(it["disk_path"]).is_file():
-                zf.write(it["disk_path"], f"cstrike/{it['rel_path']}")
+                zf.write(it["disk_path"], f"cstrike/{'/'.join(parts)}")
                 packed += 1
 
     return {

@@ -1296,8 +1296,22 @@ def compile_qc(
 
     m_name = re.search(r'^\s*\$modelname\s+"([^"]+)"', orig_qc_text, re.IGNORECASE | re.MULTILINE)
     raw_out_rel = m_name.group(1) if m_name else (qc.stem + ".mdl")
-    need_safe_mn = any(ord(ch) > 127 or ch in "?*<>|" for ch in raw_out_rel)
-    safe_out_rel = safe_ascii_mdl_name(raw_out_rel) if need_safe_mn else raw_out_rel
+    raw_norm = raw_out_rel.replace("\\", "/")
+    raw_parts = [p for p in raw_norm.split("/") if p]
+    escapes_work = (
+        Path(raw_out_rel).is_absolute()
+        or raw_norm.startswith("/")
+        or any(p in ("..", ".") or ":" in p for p in raw_parts)
+    )
+    if not escapes_work:
+        try:
+            cand_out = (work_dir / raw_out_rel).resolve()
+            if work_dir.resolve() not in cand_out.parents:
+                escapes_work = True
+        except OSError:
+            escapes_work = True
+    need_safe_mn = escapes_work or any(ord(ch) > 127 or ch in "?*<>|" for ch in raw_out_rel)
+    safe_out_rel = safe_ascii_mdl_name(Path(raw_norm).name or (qc.stem + ".mdl")) if need_safe_mn else raw_out_rel
 
     compile_qc_path = qc
     temp_created = False
